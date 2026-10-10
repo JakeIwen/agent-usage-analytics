@@ -1,0 +1,91 @@
+"""Composition report: what the input tokens were made of, by source."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, Sequence
+
+from usage_analytics.context_carry import CarryIndex
+from usage_analytics.context_sources import Source, classify
+from usage_analytics.report_context import ReportContext
+from usage_analytics.request_turns import Session
+from usage_analytics.text_report import percent, section, table, tokens
+from usage_analytics.token_rates import chars_per_token
+from usage_analytics.usage_groups import UsageGroup, usage_group
+
+REMAINDER_LABEL = "tool definitions and anything unmeasured"
+
+
+@dataclass
+class Composition:
+    requests: int = 0
+    input_side: int = 0
+    # Tokens per source summed over every request that included them.
+    reread: Counter = field(default_factory=Counter)
+    # Tokens per source counted once, when first added.
+    added: Counter = field(default_factory=Counter)
+
+    @property
+    def remainder(self) -> float:
+        """Input not explained by measured content: mostly the fixed tool definitions."""
+        return self.input_side - sum(self.reread.values())
+
+
+def composition(sessions: Sequence[Session]) -> Dict[UsageGroup, Composition]:
+    result: Dict[UsageGroup, Composition] = defaultdict(Composition)
+    for session in sessions:
+        carry = CarryIndex(session)
+        for index, turn in enumerate(session.turns):
+            part = result[usage_group(session.is_subagent, turn.model)]
+            part.reread[Source.ASSISTANT_OUTPUT] += turn.usage.output * carry.output_requests(index)
+            if turn.counted:
+                part.requests += 1
+                part.input_side += turn.usage.context
+                part.added[Source.ASSISTANT_OUTPUT] += turn.usage.output
+            for item in turn.added:
+                for source, chars in classify(item):
+                    part.reread[source] += carry.item_tokens(index, chars)
+                    part.added[source] += chars / chars_per_token(turn.model)
+    return dict(result)
+
+
+def combined(parts: Iterable[Composition]) -> Composition:
+    total = Composition()
+    for part in parts:
+        total.requests += part.requests
+        total.input_side += part.input_side
+        total.reread.update(part.reread)
+        total.added.update(part.added)
+    return total
+
+
+def _composition_table(part: Composition) -> str:
+    rows = []
+    for source, reread in sorted(part.reread.items(), key=lambda entry: -entry[1]):
+        if reread <= 0:
+            continue
+        added = part.added[source]
+        rows.append([
+            source.value, tokens(reread), percent(reread, part.input_side), tokens(added),
+            f"{reread / added:.0f}x" if added else "",
+        ])
+    rows.append([REMAINDER_LABEL, tokens(part.remainder), percent(part.remainder, part.input_side), "", ""])
+    return table(["source", "input tokens", "share", "added once", "re-read"], rows)
+
+
+def _heading(name: str, part: Composition) -> str:
+    average = part.input_side / part.requests if part.requests else 0
+    return f"{name}: {part.requests} requests, {tokens(part.input_side)} input, {tokens(average)} per request"
+
+
+def render(context: ReportContext) -> str:
+    parts = composition(context.sessions)
+    blocks = [
+        "Shares are estimates: text sizes are converted to tokens at calibrated rates.\n",
+        _heading("All groups", combined(parts.values())),
+        _composition_table(combined(parts.values())),
+    ]
+    for group in UsageGroup:
+        if group in parts and parts[group].requests:
+            blocks += ["", _heading(group.value, parts[group]), _composition_table(parts[group])]
+    return section("Composition", *blocks)

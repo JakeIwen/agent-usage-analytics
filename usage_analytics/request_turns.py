@@ -1,0 +1,192 @@
+"""Turns transcript records into one entry per API request, with what was added to context before it."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
+
+from usage_analytics.model_names import SYNTHETIC_MODEL
+from usage_analytics.transcript_records import (
+    AssistantRecord,
+    AttachmentKind,
+    AttachmentRecord,
+    Record,
+    SystemSubtype,
+    TokenUsage,
+    ToolCall,
+    Transcript,
+    UserRecord,
+    find_transcripts,
+    parse_transcript,
+)
+
+
+MIN_WORKING_REQUESTS = 5
+
+
+class ItemOrigin(str, Enum):
+    TOOL_RESULT = "tool result"
+    USER_TEXT = "user text"
+    INJECTED_TEXT = "injected text"  # user-role text the harness wrote (skill bodies, command output)
+    ATTACHMENT = "attachment"
+
+
+@dataclass
+class ContextItem:
+    """One piece of content that entered the context between two requests."""
+
+    origin: ItemOrigin
+    chars: int
+    tool: Optional[ToolCall] = None
+    rtk_rewritten: bool = False
+    head: str = ""
+    attachment: Optional[AttachmentRecord] = None
+
+
+@dataclass
+class Turn:
+    """One API request and the content added since the previous one."""
+
+    request_id: str
+    model: str
+    timestamp: str
+    usage: TokenUsage
+    skill: str
+    effort: str
+    added: List[ContextItem]
+    counted: bool  # False for a copy of a request already seen, or one outside the date window
+    tools: List[ToolCall] = field(default_factory=list)
+    text_chars: int = 0
+
+
+@dataclass
+class Session:
+    transcript: Transcript
+    turns: List[Turn]
+    compaction_points: List[int]  # turn indexes where earlier context was replaced by a summary
+
+    @property
+    def is_subagent(self) -> bool:
+        return self.transcript.is_subagent
+
+
+@dataclass(frozen=True)
+class DateWindow:
+    """Inclusive UTC date range, YYYY-MM-DD; an empty bound is open."""
+
+    since: str = ""
+    until: str = ""
+
+    def contains(self, timestamp: str) -> bool:
+        day = timestamp[:10]
+        return (not self.since or day >= self.since) and (not self.until or day <= self.until)
+
+
+class _SessionBuilder:
+    def __init__(self, seen_request_ids: Set[str], window: DateWindow, rtk_tool_ids: Set[str]):
+        self.turns: List[Turn] = []
+        self.compaction_points: List[int] = []
+        self._seen = seen_request_ids
+        self._window = window
+        self._rtk_tool_ids = rtk_tool_ids
+        self._pending: List[ContextItem] = []
+        self._tools: Dict[str, ToolCall] = {}
+
+    def add(self, record: Record) -> None:
+        if isinstance(record, AssistantRecord):
+            self._assistant(record)
+        elif isinstance(record, UserRecord):
+            self._user(record)
+        elif isinstance(record, AttachmentRecord):
+            self._attachment(record)
+        elif record.subtype == SystemSubtype.COMPACT_BOUNDARY:
+            self.compaction_points.append(len(self.turns))
+
+    def _assistant(self, record: AssistantRecord) -> None:
+        if record.model == SYNTHETIC_MODEL:
+            return
+        current = self.turns[-1] if self.turns else None
+        if current is None or current.request_id != record.request_id:
+            current = Turn(
+                request_id=record.request_id,
+                model=record.model,
+                timestamp=record.timestamp,
+                usage=record.usage,
+                skill=record.skill,
+                effort=record.effort,
+                added=self._pending,
+                counted=record.request_id not in self._seen and self._window.contains(record.timestamp),
+            )
+            self._seen.add(record.request_id)
+            self._pending = []
+            self.turns.append(current)
+        elif record.usage.output > current.usage.output:
+            # A response is written as several lines. Early ones can carry placeholder usage
+            # (all input uncached, no output), so take the whole usage of the line with the
+            # most output rather than a per-field maximum, which would double count input.
+            current.usage = record.usage
+        current.text_chars += record.text_chars
+        for tool in record.tools:
+            if tool.tool_use_id not in self._tools:
+                self._tools[tool.tool_use_id] = tool
+                current.tools.append(tool)
+
+    def _user(self, record: UserRecord) -> None:
+        for tool_use_id, chars in record.tool_results:
+            self._pending.append(
+                ContextItem(
+                    origin=ItemOrigin.TOOL_RESULT,
+                    chars=chars,
+                    tool=self._tools.get(tool_use_id),
+                    rtk_rewritten=tool_use_id in self._rtk_tool_ids,
+                )
+            )
+        if record.text_chars:
+            origin = ItemOrigin.INJECTED_TEXT if record.is_meta else ItemOrigin.USER_TEXT
+            self._pending.append(ContextItem(origin=origin, chars=record.text_chars, head=record.head))
+
+    def _attachment(self, record: AttachmentRecord) -> None:
+        # The system prompt snapshot is not "rendered" but is sent with every request.
+        if record.rendered_chars or record.kind == AttachmentKind.PROMPT_SNAPSHOT:
+            self._pending.append(
+                ContextItem(origin=ItemOrigin.ATTACHMENT, chars=record.rendered_chars, attachment=record)
+            )
+
+
+def build_session(transcript: Transcript, seen_request_ids: Set[str], window: DateWindow) -> Session:
+    """`seen_request_ids` is shared across transcripts: resumed and forked sessions copy earlier lines."""
+    rtk_tool_ids = {
+        record.tool_use_id
+        for record in transcript.records
+        if isinstance(record, AttachmentRecord) and record.rtk_rewrite
+    }
+    builder = _SessionBuilder(seen_request_ids, window, rtk_tool_ids)
+    for record in transcript.records:
+        builder.add(record)
+    return Session(transcript=transcript, turns=builder.turns, compaction_points=builder.compaction_points)
+
+
+def load_sessions(projects_root: str, window: DateWindow = DateWindow()) -> List[Session]:
+    seen: Set[str] = set()
+    return [
+        build_session(parse_transcript(path, projects_root), seen, window)
+        for path in find_transcripts(projects_root)
+    ]
+
+
+def latest_working_session(sessions: Iterable[Session]) -> Optional[Session]:
+    """The most recently started main session that did real work, for 'what is loaded today' tables.
+
+    One-shot runs are skipped because they start in throwaway directories with unusual config.
+    """
+    candidates = [
+        session for session in sessions if not session.is_subagent and len(session.turns) >= MIN_WORKING_REQUESTS
+    ]
+    return max(candidates, key=lambda session: session.turns[0].timestamp, default=None)
+
+
+def counted_turns(sessions: Iterable[Session]) -> Iterator[Tuple[Session, Turn]]:
+    for session in sessions:
+        for turn in session.turns:
+            if turn.counted:
+                yield session, turn

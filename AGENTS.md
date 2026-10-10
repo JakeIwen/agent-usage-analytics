@@ -1,0 +1,83 @@
+# agent-usage-analytics
+
+Read-only reports on where coding-agent tokens go on this machine: Claude Code
+transcripts, Codex rollouts and RTK's command log. Standard library only; works
+on the system Python 3.9 and newer. Nothing here writes to the logs it reads.
+
+`~/dev/codexbar-gateway-usage` is the live service that prices gateway turns for
+CodexBar. This repo is for ad-hoc analysis and shares no code with it, but both
+read the same transcripts and follow the same request de-duplication rule.
+
+## Commands
+
+- `python3 -m usage_analytics <report>`: print one report. Reports: `totals`,
+  `growth`, `composition`, `instructions`, `skills`, `handoffs`, `stop-hooks`,
+  `rtk`, `codex`, `calibration`, or `all`.
+- `--since YYYY-MM-DD` / `--until YYYY-MM-DD`: limit to a UTC date range.
+- `--claude-projects`, `--codex-sessions`, `--rtk-history-db`, `--repos-root`:
+  point at other copies of the logs.
+- `python3 -m unittest`: run the tests.
+
+## Where things live
+
+- `usage_analytics/data_paths.py`: default log and config locations, handoff
+  directory name, project-label shortening.
+- `usage_analytics/transcript_records.py`: parses transcript JSONL into typed
+  records; owns the record dataclasses and the tool, attachment and system
+  kind names.
+- `usage_analytics/request_turns.py`: one `Turn` per API request with the
+  `ContextItem`s added before it; `Session`, `DateWindow`, `load_sessions`,
+  `counted_turns`, `latest_working_session`.
+- `usage_analytics/context_carry.py`: `CarryIndex`, how many later requests
+  re-read content added at a given point (stops at compaction).
+- `usage_analytics/context_sources.py`: the `Source` enum and `classify`, which
+  names what a context item is (config file, skill, shell output, ...).
+- `usage_analytics/usage_groups.py`: `UsageGroup` (Claude or gateway, main or
+  subagent).
+- `usage_analytics/model_names.py`: gateway-model test and model family names.
+- `usage_analytics/token_rates.py`: characters-per-token constants.
+- `usage_analytics/date_buckets.py`: week and month buckets.
+- `usage_analytics/text_report.py`: token formatting and text tables.
+- `usage_analytics/report_context.py`: `ReportContext`, the paths and lazily
+  loaded sessions every report receives.
+- `usage_analytics/report_*.py`: one report each; every module has data
+  functions plus `render(context) -> str`.
+- `usage_analytics/cli.py`: argument parsing and the report registry.
+- `tests/transcript_fixtures.py`: builders for synthetic transcript lines and
+  the `TranscriptCase` base class.
+
+## Facts that are easy to get wrong
+
+- One response is written as several transcript lines sharing a `requestId`.
+  Take the whole usage block from the line with the highest output. A per-field
+  maximum double counts input, because the gateway's first line reports all
+  input as uncached.
+- Resumed and forked sessions copy earlier lines into a new file. A request id
+  is counted once across all files (`Turn.counted`), but copied turns still
+  take part in carry so later requests in the copy are attributed correctly.
+- "Input" in every report means input + cache writes + cache reads for a
+  request, summed over requests. Content added once is re-read by every later
+  request, so a source's share depends on session length as much as its size.
+- Thinking tokens stay in context on Opus and Fable; they are part of output
+  when produced and input on every later request until compaction.
+- Per-source figures are estimates: transcripts give exact tokens per request
+  but only characters per piece of content. Rerun `calibration` before
+  trusting shares for a new model family.
+- The "tool definitions and anything unmeasured" row is what is left after
+  measured content. Tool schemas are not in the transcripts.
+- Gateway cache figures are whatever the gateway reported, not OpenAI's
+  billing view.
+- RTK logs the full raw output of a command as its baseline, even when the
+  command was piped through `head` or would have been truncated by Claude
+  Code. `report_rtk` shows a second figure with both sides capped at the
+  30,000-character Bash output limit.
+- Codex `token_count` events are cumulative per rollout, and `input_tokens`
+  there already includes cached input.
+- `instructions` and `skill_listing` attachments after the first one in a
+  session are deltas. "What is loaded today" tables read the first ones from
+  the latest main session with at least five requests.
+
+## Working agreements
+
+- Keep reports read-only. Open SQLite databases with `mode=ro`.
+- New shared helpers get a line in the map above in the same change.
