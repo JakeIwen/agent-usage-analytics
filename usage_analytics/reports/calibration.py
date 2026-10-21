@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Dict, Sequence, Tuple
 
 from usage_analytics.model_names import is_gateway_model, model_family
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import ContextItem, ItemOrigin, Session
 from usage_analytics.text_report import section, table
 

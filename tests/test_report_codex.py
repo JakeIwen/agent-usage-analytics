@@ -2,9 +2,9 @@ import json
 import os
 
 from tests.transcript_fixtures import TranscriptCase
-from usage_analytics import report_codex
-from usage_analytics.report_codex import first_request_medians, read_sessions, weekly_totals
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports import codex as report_codex
+from usage_analytics.reports.codex import first_request_medians, read_sessions, weekly_totals
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import DateWindow
 
 

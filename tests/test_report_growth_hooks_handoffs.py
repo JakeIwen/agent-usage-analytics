@@ -1,14 +1,16 @@
 from tests.transcript_fixtures import TranscriptCase, assistant, attachment, prompt, system, tool_result, tool_use
-from usage_analytics import report_context_growth, report_handoffs, report_stop_hooks
-from usage_analytics.report_context import ReportContext
-from usage_analytics.report_context_growth import (
+from usage_analytics.reports import context_growth as report_context_growth
+from usage_analytics.reports import handoffs as report_handoffs
+from usage_analytics.reports import stop_hooks as report_stop_hooks
+from usage_analytics.reports.context import ReportContext
+from usage_analytics.reports.context_growth import (
     MISS_IDLE_OVER_LIFETIME,
     band_label,
     cache_misses,
     thinking_totals,
 )
-from usage_analytics.report_handoffs import handoff_activity
-from usage_analytics.report_stop_hooks import stop_hook_blocks, stop_hook_runs
+from usage_analytics.reports.handoffs import handoff_activity
+from usage_analytics.reports.stop_hooks import stop_hook_blocks, stop_hook_runs
 from usage_analytics.text_report import table, tokens
 from usage_analytics.usage_groups import UsageGroup
 

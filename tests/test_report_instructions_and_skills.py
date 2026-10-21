@@ -1,16 +1,16 @@
 import os
 
 from tests.transcript_fixtures import ASTRA, TranscriptCase, assistant, attachment, prompt, tool_result, tool_use
-from usage_analytics import report_instructions, report_skills
-from usage_analytics.report_context import ReportContext
-from usage_analytics.report_instructions import (
+from usage_analytics.reports import instructions as report_instructions, skills as report_skills
+from usage_analytics.reports.context import ReportContext
+from usage_analytics.reports.instructions import (
     CHANNEL_INJECTED,
     CHANNEL_SHELL,
     CHANNEL_START,
     claude_md_sections,
     repeated_loads,
 )
-from usage_analytics.report_skills import NO_PLUGIN, listing_entries, plugin_of, skill_bodies, skill_calls
+from usage_analytics.reports.skills import NO_PLUGIN, listing_entries, plugin_of, skill_bodies, skill_calls
 from usage_analytics.request_turns import MIN_WORKING_REQUESTS
 from usage_analytics.usage_groups import UsageGroup
 

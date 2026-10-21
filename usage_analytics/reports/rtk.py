@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Sequence
 
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import Session, counted_turns
 from usage_analytics.text_report import percent, section, table, tokens
 from usage_analytics.transcript_records import ToolName

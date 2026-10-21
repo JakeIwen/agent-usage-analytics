@@ -2,9 +2,9 @@ import os
 import sqlite3
 
 from tests.transcript_fixtures import TranscriptCase, assistant, attachment, prompt, tool_result, tool_use
-from usage_analytics import report_rtk
-from usage_analytics.report_context import ReportContext
-from usage_analytics.report_rtk import (
+from usage_analytics.reports import rtk as report_rtk
+from usage_analytics.reports.context import ReportContext
+from usage_analytics.reports.rtk import (
     CAP_TOKENS,
     CATEGORY_CHECKS,
     CATEGORY_FILES,

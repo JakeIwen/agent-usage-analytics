@@ -7,7 +7,7 @@ from typing import Dict, Iterable, Sequence
 
 from usage_analytics.context_carry import CarryIndex
 from usage_analytics.context_sources import Source, classify
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import Session
 from usage_analytics.text_report import percent, section, table, tokens
 from usage_analytics.token_rates import chars_per_token

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from usage_analytics.date_buckets import month_of, week_start
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import DateWindow
 from usage_analytics.text_report import percent, section, table, tokens
 

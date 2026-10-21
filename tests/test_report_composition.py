@@ -1,9 +1,9 @@
 from tests.transcript_fixtures import TranscriptCase, assistant, prompt, tool_result, tool_use
 from usage_analytics.context_sources import Source
-from usage_analytics.report_composition import combined, composition
-from usage_analytics.report_context import ReportContext
-from usage_analytics.report_totals import group_totals, largest_main_sessions
-from usage_analytics import report_composition, report_totals
+from usage_analytics.reports.composition import combined, composition
+from usage_analytics.reports.context import ReportContext
+from usage_analytics.reports.totals import group_totals, largest_main_sessions
+from usage_analytics.reports import composition as report_composition, totals as report_totals
 from usage_analytics.usage_groups import UsageGroup
 
 

@@ -38,9 +38,9 @@ read the same transcripts and follow the same request de-duplication rule.
 - `usage_analytics/token_rates.py`: characters-per-token constants.
 - `usage_analytics/date_buckets.py`: week and month buckets.
 - `usage_analytics/text_report.py`: token formatting and text tables.
-- `usage_analytics/report_context.py`: `ReportContext`, the paths and lazily
+- `usage_analytics/reports/context.py`: `ReportContext`, the paths and lazily
   loaded sessions every report receives.
-- `usage_analytics/report_*.py`: one report each; every module has data
+- `usage_analytics/reports/`: one module per report; every module has data
   functions plus `render(context) -> str`.
 - `usage_analytics/cli.py`: argument parsing and the report registry.
 - `tests/transcript_fixtures.py`: builders for synthetic transcript lines and

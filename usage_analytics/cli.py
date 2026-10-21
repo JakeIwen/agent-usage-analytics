@@ -4,34 +4,34 @@ from __future__ import annotations
 import argparse
 from typing import Callable, Dict, List, Optional
 
-from usage_analytics import (
-    data_paths,
-    report_calibration,
-    report_codex,
-    report_composition,
-    report_context_growth,
-    report_handoffs,
-    report_instructions,
-    report_rtk,
-    report_skills,
-    report_stop_hooks,
-    report_totals,
+from usage_analytics import data_paths
+from usage_analytics.reports import (
+    calibration,
+    codex,
+    composition,
+    context_growth,
+    handoffs,
+    instructions,
+    rtk,
+    skills,
+    stop_hooks,
+    totals,
 )
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import DateWindow
 
 ALL_REPORTS = "all"
 REPORTS: Dict[str, Callable[[ReportContext], str]] = {
-    "totals": report_totals.render,
-    "growth": report_context_growth.render,
-    "composition": report_composition.render,
-    "instructions": report_instructions.render,
-    "skills": report_skills.render,
-    "handoffs": report_handoffs.render,
-    "stop-hooks": report_stop_hooks.render,
-    "rtk": report_rtk.render,
-    "codex": report_codex.render,
-    "calibration": report_calibration.render,
+    "totals": totals.render,
+    "growth": context_growth.render,
+    "composition": composition.render,
+    "instructions": instructions.render,
+    "skills": skills.render,
+    "handoffs": handoffs.render,
+    "stop-hooks": stop_hooks.render,
+    "rtk": rtk.render,
+    "codex": codex.render,
+    "calibration": calibration.render,
 }
 
 

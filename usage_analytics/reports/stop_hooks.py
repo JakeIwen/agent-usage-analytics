@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import List, Sequence
 
 from usage_analytics.data_paths import project_label
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import ItemOrigin, Session
 from usage_analytics.text_report import section, table, tokens
 from usage_analytics.transcript_records import AttachmentKind, SystemRecord, SystemSubtype

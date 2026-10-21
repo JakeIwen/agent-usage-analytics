@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from usage_analytics.context_sources import Source, instruction_source
 from usage_analytics.data_paths import HOME, INSTRUCTION_FILENAMES
-from usage_analytics.report_context import ReportContext
+from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import ContextItem, ItemOrigin, Session, latest_working_session
 from usage_analytics.text_report import percent, section, table, tokens
 from usage_analytics.token_rates import CLAUDE_5_CHARS_PER_TOKEN
