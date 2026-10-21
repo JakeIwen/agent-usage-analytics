@@ -18,6 +18,12 @@ read the same transcripts and follow the same request de-duplication rule.
   point at other copies of the logs.
 - `python3 -m unittest`: run the tests.
 
+## Contracts
+
+| Path | Caller | Owner |
+| --- | --- | --- |
+| `python3 -m usage_analytics` | Shell users and documented report commands | `usage_analytics/__main__.py`, `usage_analytics/cli.py` |
+
 ## Where things live
 
 - `usage_analytics/data_paths.py`: default log and config locations, handoff
