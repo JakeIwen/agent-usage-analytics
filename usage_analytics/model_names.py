@@ -8,7 +8,7 @@ SYNTHETIC_MODEL = "<synthetic>"
 
 
 def is_gateway_model(model: str) -> bool:
-    """True for models served through Model Gateway, whose picker ids look like claude-gpt-6-astra."""
+    """Identify models served through a gateway from the model names in these logs."""
     return "gpt" in model or "grok" in model
 
 

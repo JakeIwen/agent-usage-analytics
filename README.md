@@ -7,7 +7,9 @@ tools already keep:
 - Codex rollouts in `~/.codex/sessions`
 - RTK's command history in `~/Library/Application Support/rtk/history.db`
 
-Everything is read-only and uses only the Python standard library.
+Everything is read-only and uses only the Python standard library, Python 3.9+.
+Reports print to stdout; they do not modify the source logs. No install or build
+step is required. Gateway groups mean models served through a gateway.
 
 ## Usage
 
@@ -37,13 +39,44 @@ writes and cache reads), summed over every request. A file that is loaded once
 is counted on each later request that still has it in context, because that is
 how it is paid for.
 
-Totals are exact. Anything attributed to one piece of content is an estimate,
-because transcripts record characters per piece of content and tokens only per
-request. The conversion rates are measured from the transcripts themselves;
-see `AGENTS.md` for the other caveats.
+Totals describe the recorded counters, subject to the two traps below; they are
+not independently verified usage or billing totals. Anything attributed to one
+piece of content is an estimate, because transcripts record characters per
+piece of content and tokens only per request. The conversion rates are measured
+from the transcripts themselves; see `AGENTS.md` for the other caveats.
+
+## Two log-counting traps
+
+**Forked Codex subagents inherit cumulative usage.** A child's rollout can start
+with the parent's running token total. Adding the final counter from every file
+counts that inherited history again. The current `codex` report still does this;
+it does not reconcile parent/child counters. To reproduce on logs, identify a
+fork through its `session_meta` parent relationship, compare its opening
+`total_token_usage` with the parent's counter at the fork, then compare the sum
+of final counters with the parent total plus only the child's new usage. Deduping
+Claude `requestId` values is separate and does not correct Codex rollouts.
+
+**Final gateway usage was missing from many Claude Code records.** In the log
+sample that prompted this analysis, Claude Code saved final usage for only about
+a third of gateway worker requests. The rest retained the initial all-uncached
+block, skewing the cache split and omitting final output counts. That fraction
+describes the observed sample, not a guarantee about other versions or runs.
+To reproduce, group assistant lines by `requestId`, compare initial and final
+usage blocks, and match requests against an independent final-usage record when
+available. An all-uncached block alone does not prove the final record is missing.
+The parser takes the whole block with the highest output count; per-field maxima
+would double-count input. It cannot reconstruct a final block that was not saved.
+
+[Synthetic reproductions](docs/counting-traps.md) exercise both cases through
+the current parsers without private logs. They demonstrate the counting errors;
+they do not establish the historical one-third frequency.
 
 ## Tests
 
 ```sh
 python3 -m unittest
 ```
+
+## License
+
+[MIT](LICENSE).

@@ -4,7 +4,7 @@ Read-only reports on where coding-agent tokens go on this machine: Claude Code
 transcripts, Codex rollouts and RTK's command log. Standard library only; works
 on the system Python 3.9 and newer. Nothing here writes to the logs it reads.
 
-`~/dev/codexbar-gateway-usage` is the live service that prices gateway turns for
+[codexbar-gateway-usage](https://github.com/JakeIwen/codexbar-gateway-usage) is the service that prices gateway turns for
 CodexBar. This repo is for ad-hoc analysis and shares no code with it, but both
 read the same transcripts and follow the same request de-duplication rule.
 
@@ -78,7 +78,13 @@ read the same transcripts and follow the same request de-duplication rule.
   Code. `report_rtk` shows a second figure with both sides capped at the
   30,000-character Bash output limit.
 - Codex `token_count` events are cumulative per rollout, and `input_tokens`
-  there already includes cached input.
+  there already includes cached input. Forked subagents can inherit the parent's
+  running total. The current Codex report sums final rollout counters without
+  subtracting that inheritance, so it overcounts collections containing forks.
+- Some Claude Code transcripts contain only the initial all-uncached usage
+  block for models served through a gateway. Choosing the block with the most
+  output fixes repeated lines when a final block exists; it cannot recover a
+  final block that was never saved. See README's log-counting traps.
 - `instructions` and `skill_listing` attachments after the first one in a
   session are deltas. "What is loaded today" tables read the first ones from
   the latest main session with at least five requests.
