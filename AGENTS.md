@@ -4,9 +4,9 @@ Read-only reports on where coding-agent tokens go on this machine: Claude Code
 transcripts, Codex rollouts and RTK's command log. Standard library only; works
 on the system Python 3.9 and newer. Nothing here writes to the logs it reads.
 
-[codexbar-gateway-usage](https://github.com/JakeIwen/codexbar-gateway-usage) is the service that prices gateway turns for
-CodexBar. This repo is for ad-hoc analysis and shares no code with it, but both
-read the same transcripts and follow the same request de-duplication rule.
+A separate private service prices gateway turns for CodexBar. This repo is for
+ad-hoc analysis and shares no code with it, but both read the same transcripts
+and follow the same request de-duplication rule.
 
 ## Commands
 
