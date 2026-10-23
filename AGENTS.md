@@ -46,8 +46,10 @@ and follow the same request de-duplication rule.
 - `usage_analytics/text_report.py`: token formatting and text tables.
 - `usage_analytics/reports/context.py`: `ReportContext`, the paths and lazily
   loaded sessions every report receives.
-- `usage_analytics/reports/`: one module per report; every module has data
-  functions plus `render(context) -> str`.
+- `usage_analytics/reports/`: report modules with data functions plus
+  `render(context) -> str`, and their report-local support modules.
+- `usage_analytics/reports/codex_forks.py`: marker-filtered Codex rollout reader,
+  parent metadata, matching replay prefixes and rewritten-burst fallback.
 - `usage_analytics/cli.py`: argument parsing and the report registry.
 - `tests/transcript_fixtures.py`: builders for synthetic transcript lines and
   the `TranscriptCase` base class.
@@ -78,9 +80,18 @@ and follow the same request de-duplication rule.
   Code. `report_rtk` shows a second figure with both sides capped at the
   30,000-character Bash output limit.
 - Codex `token_count` events are cumulative per rollout, and `input_tokens`
-  there already includes cached input. Forked subagents can inherit the parent's
-  running total. The current Codex report sums final rollout counters without
-  subtracting that inheritance, so it overcounts collections containing forks.
+  there already includes cached input. The Codex report detects forks from the
+  first `session_meta.payload.forked_from_id` or
+  `session_meta.payload.source.subagent.thread_spawn.parent_thread_id`, matching
+  parents by `session_meta.payload.id`. Self-references are ignored. It skips
+  leading per-request usage matching the parent's raw stream only up to the
+  child's metadata timestamp, then subtracts the cumulative counters at the end
+  of that replay. The child's date and first-request size come from its own
+  usage. Replayed events are stamped with the fork time but carry the parent's
+  older weekly-limit readings, so their readings are skipped too. Missing or unanchored parents
+  use ccusage's dense rewritten-burst heuristic: at least two opening usage
+  events, with gaps no greater than one second, ending at the first longer pause.
+  Without that evidence, usage is kept, so isolated forks can still overcount.
 - Some Claude Code transcripts contain only the initial all-uncached usage
   block for models served through a gateway. Choosing the block with the most
   output fixes repeated lines when a final block exists; it cannot recover a

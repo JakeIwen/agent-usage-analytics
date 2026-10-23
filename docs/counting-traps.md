@@ -8,8 +8,9 @@ and call the real report parsers. No account or private logs are needed.
 
 The parent has used 1,000 input tokens at the fork and finishes at 1,500. The
 child inherits 1,000 and adds 200. Actual new usage across both is 1,700; summing
-their final counters gives 2,700. This reproduces a limitation still present in
-the report, not a corrected result.
+their final counters gives 2,700. The report removes the replayed prefix and
+returns 1,700. This independently reproduces the known logging behavior linked
+from the README and checks the corrected count.
 
 ```python
 import json
@@ -20,25 +21,30 @@ from usage_analytics.reports.codex import read_sessions
 from usage_analytics.request_turns import DateWindow
 
 with TemporaryDirectory() as directory:
-    for name, parent, totals in (
-        ("parent", None, (1000, 1500)),
-        ("child", "parent", (1000, 1200)),
+    for name, parent, start, totals in (
+        ("parent", None, "2026-01-01T00:00:00Z", (1000, 1500)),
+        ("child", "parent", "2026-01-01T00:01:00Z", (1000, 1200)),
     ):
-        events = [{"type": "session_meta", "payload": {
-            "id": name, "parent_thread_id": parent,
+        events = [{"type": "session_meta", "timestamp": start, "payload": {
+            "id": name, "forked_from_id": parent,
         }}]
-        events.extend(token_count("2026-01-01T00:00:00Z", 0, value, 0, 0, 0)
-                      for value in totals)
+        # The child replays the first event at the fork. The parent's second
+        # request happens after the fork and cannot mask the child's own turn.
+        events.extend([
+            token_count(start, 1000, totals[0], 0, 0, 0),
+            token_count("2026-01-01T00:02:00Z", totals[1] - totals[0], totals[1], 0, 0, 0),
+        ])
         Path(directory, name + ".jsonl").write_text(
             "".join(json.dumps(event) + "\n" for event in events))
     sessions, _ = read_sessions(directory, DateWindow())
     reported = sum(session.input for session in sessions)
+    naive = 1500 + 1200
     actual = 1500 + (1200 - 1000)
-    print(f"reported={reported}; new usage={actual}; overcount={reported-actual}")
-    assert (reported, actual) == (2700, 1700)
+    print(f"naive={naive}; reported={reported}; new usage={actual}; overcount={reported-actual}")
+    assert (naive, reported, actual) == (2700, 1700, 1700)
 ```
 
-Expected: `reported=2700; new usage=1700; overcount=1000`.
+Expected: `naive=2700; reported=1700; new usage=1700; overcount=0`.
 
 For a real sample, use the parent relationship and fork point recorded by that
 log version. Repeated events and copied history are not new requests. Do not

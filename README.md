@@ -49,12 +49,20 @@ from the transcripts themselves; see `AGENTS.md` for the other caveats.
 
 **Forked Codex subagents inherit cumulative usage.** A child's rollout can start
 with the parent's running token total. Adding the final counter from every file
-counts that inherited history again. The current `codex` report still does this;
-it does not reconcile parent/child counters. To reproduce on logs, identify a
-fork through its `session_meta` parent relationship, compare its opening
-`total_token_usage` with the parent's counter at the fork, then compare the sum
-of final counters with the parent total plus only the child's new usage. Deduping
-Claude `requestId` values is separate and does not correct Codex rollouts.
+counts that inherited history again. This independently confirms a known,
+widely reported Codex logging behavior, tracked in open [openai/codex
+#35463](https://github.com/openai/codex/issues/35463). ccusage addressed replayed
+subagent history in [PR #1218](https://github.com/ccusage/ccusage/pull/1218) and
+`forked_from_id` sessions in [PR #1369](https://github.com/ccusage/ccusage/pull/1369).
+The `codex` report now detects those parent relationships, skips the child's
+matching leading usage history up to the fork, and subtracts its inherited
+counters. If the parent is missing or cannot anchor the prefix, it uses ccusage's
+heuristic for a dense opening burst of rewritten timestamps; without that
+evidence it keeps the usage. To reproduce on logs, identify a fork through its
+`session_meta` parent relationship, compare its opening `total_token_usage` with
+the parent's counter at the fork, then compare the sum of final counters with the
+parent total plus only the child's new usage. Deduping Claude `requestId` values
+is separate and does not correct Codex rollouts.
 
 **Final gateway usage was missing from many Claude Code records.** In the log
 sample that prompted this analysis, Claude Code saved final usage for only about
@@ -68,8 +76,9 @@ The parser takes the whole block with the highest output count; per-field maxima
 would double-count input. It cannot reconstruct a final block that was not saved.
 
 [Synthetic reproductions](docs/counting-traps.md) exercise both cases through
-the current parsers without private logs. They demonstrate the counting errors;
-they do not establish the historical one-third frequency.
+the current parsers without private logs. They show the corrected Codex count
+and the effect of missing gateway records; they do not establish the historical
+one-third frequency.
 
 ## Tests
 

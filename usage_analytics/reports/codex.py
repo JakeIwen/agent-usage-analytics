@@ -2,20 +2,18 @@
 from __future__ import annotations
 
 import glob
-import json
 import os
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from usage_analytics.date_buckets import month_of, week_start
+from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, read_rollout_data, replay_end
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import DateWindow
 from usage_analytics.text_report import percent, section, table, tokens
 
-# Rollout files are large; only lines carrying usage are worth parsing.
-TOKEN_COUNT_MARKER = '"token_count"'
 LIMIT_DAYS_SHOWN = 21
 
 
@@ -37,40 +35,38 @@ class WeekTotal:
     output: int = 0
 
 
-def _usage_events(path: str) -> List[Dict[str, Any]]:
-    events = []
-    with open(path, errors="replace") as handle:
-        for line in handle:
-            if TOKEN_COUNT_MARKER not in line:
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            payload = entry.get("payload") or entry
-            if isinstance(payload, dict):
-                events.append({"timestamp": entry.get("timestamp") or "", **payload})
-    return events
-
-
 def read_rollout(path: str) -> Tuple[Optional[CodexSession], Dict[str, float]]:
-    """A rollout's cumulative usage, and the highest weekly-limit reading seen on each day."""
+    """A standalone rollout's cumulative usage and daily highest limit readings."""
+    return _summarize_rollout(read_rollout_data(path))
+
+
+def _summarize_rollout(rollout: CodexRollout, skipped: int = 0) -> Tuple[Optional[CodexSession], Dict[str, float]]:
     first_input = 0
     totals: Dict[str, int] = {}
+    inherited: Dict[str, int] = {}
     day = ""
     limits: Dict[str, float] = {}
-    for event in _usage_events(path):
+    for index, event in enumerate(rollout.events):
         info = event.get("info") or {}
-        if info.get("total_token_usage"):
-            totals = info["total_token_usage"]
-            day = day or event["timestamp"][:10]
-            first_input = first_input or (info.get("last_token_usage") or {}).get("input_tokens") or 0
+        total = info.get("total_token_usage")
+        if total:
+            if index < skipped:
+                inherited = total
+            elif not skipped or total != inherited:
+                totals = total
+                day = day or event["timestamp"][:10]
+                first_input = first_input or (info.get("last_token_usage") or {}).get("input_tokens") or 0
+                if skipped and not first_input:
+                    first_input = max(0, (total.get("input_tokens") or 0) - (inherited.get("input_tokens") or 0))
         used = ((event.get("rate_limits") or {}).get("primary") or {}).get("used_percent")
-        if used is not None and event["timestamp"]:
+        # Replayed events carry the parent's old readings under the fork's timestamp.
+        if used is not None and event["timestamp"] and index >= skipped:
             reading_day = event["timestamp"][:10]
             limits[reading_day] = max(limits.get(reading_day, 0.0), used)
     if not totals:
         return None, limits
+    if inherited:
+        totals = {key: max(0, (totals.get(key) or 0) - (inherited.get(key) or 0)) for key in TOKEN_FIELDS}
     session = CodexSession(
         day=day,
         first_request_input=first_input,
@@ -85,8 +81,12 @@ def read_rollout(path: str) -> Tuple[Optional[CodexSession], Dict[str, float]]:
 def read_sessions(sessions_root: str, window: DateWindow) -> Tuple[List[CodexSession], Dict[str, float]]:
     sessions: List[CodexSession] = []
     limits: Dict[str, float] = {}
-    for path in sorted(glob.glob(os.path.join(sessions_root, "**", "*.jsonl"), recursive=True)):
-        session, readings = read_rollout(path)
+    paths = sorted(glob.glob(os.path.join(sessions_root, "**", "*.jsonl"), recursive=True))
+    rollouts = [read_rollout_data(path) for path in paths]
+    by_id = {rollout.session_id: rollout for rollout in rollouts if rollout.session_id}
+    for rollout in rollouts:
+        skipped = replay_end(rollout, by_id.get(rollout.parent_id))
+        session, readings = _summarize_rollout(rollout, skipped)
         if session is not None and window.contains(session.day):
             sessions.append(session)
         for day, used in readings.items():
