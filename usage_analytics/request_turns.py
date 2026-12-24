@@ -51,12 +51,9 @@ class Turn:
     model: str
     timestamp: str
     usage: TokenUsage
-    skill: str
-    effort: str
     added: List[ContextItem]
     counted: bool  # False for a copy of a request already seen, or one outside the date window
     tools: List[ToolCall] = field(default_factory=list)
-    text_chars: int = 0
 
 
 @dataclass
@@ -112,8 +109,6 @@ class _SessionBuilder:
                 model=record.model,
                 timestamp=record.timestamp,
                 usage=record.usage,
-                skill=record.skill,
-                effort=record.effort,
                 added=self._pending,
                 counted=record.request_id not in self._seen and self._window.contains(record.timestamp),
             )
@@ -125,7 +120,6 @@ class _SessionBuilder:
             # (all input uncached, no output), so take the whole usage of the line with the
             # most output rather than a per-field maximum, which would double count input.
             current.usage = record.usage
-        current.text_chars += record.text_chars
         for tool in record.tools:
             if tool.tool_use_id not in self._tools:
                 self._tools[tool.tool_use_id] = tool

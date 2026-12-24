@@ -23,12 +23,10 @@ def assistant(
     output: int = 0,
     thinking: int = 0,
     tools: Sequence[Dict[str, Any]] = (),
-    text: str = "",
     timestamp: str = DAY_ONE,
 ) -> Dict[str, Any]:
     """`context` is (uncached input, cache write, cache read)."""
     uncached, cache_write, cache_read = context
-    content: List[Dict[str, Any]] = [{"type": "text", "text": text}] if text else []
     usage = {
         "input_tokens": uncached,
         "cache_creation_input_tokens": cache_write,
@@ -36,7 +34,7 @@ def assistant(
         "output_tokens": output,
         "output_tokens_details": {"thinking_tokens": thinking},
     }
-    message = {"model": model, "content": content + list(tools), "usage": usage}
+    message = {"model": model, "content": list(tools), "usage": usage}
     return {"type": "assistant", "timestamp": timestamp, "requestId": request_id, "message": message}
 
 
@@ -44,18 +42,18 @@ def tool_use(tool_use_id: str, name: str, **arguments: Any) -> Dict[str, Any]:
     return {"type": "tool_use", "id": tool_use_id, "name": name, "input": arguments}
 
 
-def tool_result(tool_use_id: str, text: str, timestamp: str = DAY_ONE) -> Dict[str, Any]:
+def tool_result(tool_use_id: str, text: str) -> Dict[str, Any]:
     block = {"type": "tool_result", "tool_use_id": tool_use_id, "content": text}
-    return {"type": "user", "timestamp": timestamp, "message": {"content": [block]}}
+    return {"type": "user", "timestamp": DAY_ONE, "message": {"content": [block]}}
 
 
-def prompt(text: str, *, meta: bool = False, timestamp: str = DAY_ONE) -> Dict[str, Any]:
-    return {"type": "user", "timestamp": timestamp, "isMeta": meta, "message": {"content": text}}
+def prompt(text: str, *, meta: bool = False) -> Dict[str, Any]:
+    return {"type": "user", "timestamp": DAY_ONE, "isMeta": meta, "message": {"content": text}}
 
 
-def attachment(kind: str, *, rendered: str = "", timestamp: str = DAY_ONE, **fields: Any) -> Dict[str, Any]:
+def attachment(kind: str, *, rendered: str = "", **fields: Any) -> Dict[str, Any]:
     body = {"type": kind, **fields}
-    return {"type": "attachment", "timestamp": timestamp, "rendered": rendered, "attachment": body}
+    return {"type": "attachment", "timestamp": DAY_ONE, "rendered": rendered, "attachment": body}
 
 
 def system(subtype: str, **fields: Any) -> Dict[str, Any]:

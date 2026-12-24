@@ -66,7 +66,6 @@ class ToolCall:
     file_path: str = ""
     skill: str = ""
     payload_chars: int = 0  # text the model wrote into the call (file content, briefs)
-    input_chars: int = 0
 
 
 @dataclass
@@ -76,9 +75,6 @@ class AssistantRecord:
     model: str
     usage: TokenUsage
     tools: List[ToolCall]
-    text_chars: int
-    skill: str
-    effort: str
 
 
 @dataclass
@@ -95,7 +91,6 @@ class AttachmentRecord:
     timestamp: str
     kind: str
     rendered_chars: int  # what the harness actually put in front of the model
-    hook_event: str = ""
     tool_use_id: str = ""
     content_head: str = ""
     rtk_rewrite: bool = False
@@ -156,7 +151,6 @@ def _tool_call(block: Dict[str, Any]) -> ToolCall:
         file_path=str(args.get("file_path") or ""),
         skill=str(args.get("skill") or ""),
         payload_chars=sum(len(args[key]) for key in _PAYLOAD_KEYS if isinstance(args.get(key), str)),
-        input_chars=len(json.dumps(args)),
     )
 
 
@@ -184,9 +178,6 @@ def _assistant_record(entry: Dict[str, Any]) -> AssistantRecord:
         model=message.get("model") or "",
         usage=_usage(message.get("usage") or {}),
         tools=[_tool_call(block) for block in blocks if block.get("type") == "tool_use"],
-        text_chars=sum(len(block.get("text") or "") for block in blocks if block.get("type") == "text"),
-        skill=entry.get("attributionSkill") or "",
-        effort=str(entry.get("effort") or ""),
     )
 
 
@@ -217,7 +208,6 @@ def _attachment_record(entry: Dict[str, Any]) -> AttachmentRecord:
         timestamp=entry.get("timestamp") or "",
         kind=kind,
         rendered_chars=text_chars(entry.get("rendered")),
-        hook_event=attachment.get("hookEvent") or "",
         tool_use_id=attachment.get("toolUseID") or "",
     )
     if kind == AttachmentKind.INSTRUCTIONS:

@@ -35,12 +35,8 @@ class WeekTotal:
     output: int = 0
 
 
-def read_rollout(path: str) -> Tuple[Optional[CodexSession], Dict[str, float]]:
-    """A standalone rollout's cumulative usage and daily highest limit readings."""
-    return _summarize_rollout(read_rollout_data(path))
-
-
-def _summarize_rollout(rollout: CodexRollout, skipped: int = 0) -> Tuple[Optional[CodexSession], Dict[str, float]]:
+def _summarize_rollout(rollout: CodexRollout, skipped: int) -> Tuple[Optional[CodexSession], Dict[str, float]]:
+    """One rollout's own usage and daily highest limit readings, past its first `skipped` events."""
     first_input = 0
     totals: Dict[str, int] = {}
     inherited: Dict[str, int] = {}
