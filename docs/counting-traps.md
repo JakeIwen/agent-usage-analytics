@@ -9,8 +9,7 @@ and call the real report parsers. No account or private logs are needed.
 The parent has used 1,000 input tokens at the fork and finishes at 1,500. The
 child inherits 1,000 and adds 200. Actual new usage across both is 1,700; summing
 their final counters gives 2,700. The report removes the replayed prefix and
-returns 1,700. This independently reproduces the known logging behavior linked
-from the README and checks the corrected count.
+returns 1,700. The README links the upstream reports of this logging behavior.
 
 ```python
 import json

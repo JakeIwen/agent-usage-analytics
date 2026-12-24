@@ -48,13 +48,13 @@ from the transcripts themselves; see `AGENTS.md` for the other caveats.
 ## Two log-counting traps
 
 **Forked Codex subagents inherit cumulative usage.** A child's rollout can start
-with the parent's running token total. Adding the final counter from every file
-counts that inherited history again. This independently confirms a known,
-widely reported Codex logging behavior, tracked in open [openai/codex
-#35463](https://github.com/openai/codex/issues/35463). ccusage addressed replayed
+with the parent's running token total, so adding the final counter from every
+file counts that inherited history again. This is a known Codex logging
+behavior, tracked in [openai/codex
+#35463](https://github.com/openai/codex/issues/35463); ccusage handles replayed
 subagent history in [PR #1218](https://github.com/ccusage/ccusage/pull/1218) and
 `forked_from_id` sessions in [PR #1369](https://github.com/ccusage/ccusage/pull/1369).
-The `codex` report now detects those parent relationships, skips the child's
+The `codex` report detects those parent relationships, skips the child's
 matching leading usage history up to the fork, and subtracts its inherited
 counters. If the parent is missing or cannot anchor the prefix, it uses ccusage's
 heuristic for a dense opening burst of rewritten timestamps; without that
@@ -64,8 +64,8 @@ the parent's counter at the fork, then compare the sum of final counters with th
 parent total plus only the child's new usage. Deduping Claude `requestId` values
 is separate and does not correct Codex rollouts.
 
-**Final gateway usage was missing from many Claude Code records.** In the log
-sample that prompted this analysis, Claude Code saved final usage for only about
+**Final gateway usage was missing from many Claude Code records.** In one log
+sample, Claude Code saved final usage for only about
 a third of gateway worker requests. The rest retained the initial all-uncached
 block, skewing the cache split and omitting final output counts. That fraction
 describes the observed sample, not a guarantee about other versions or runs.

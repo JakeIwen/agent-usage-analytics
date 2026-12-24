@@ -77,7 +77,7 @@ and follow the same request de-duplication rule.
   billing view.
 - RTK logs the full raw output of a command as its baseline, even when the
   command was piped through `head` or would have been truncated by Claude
-  Code. `report_rtk` shows a second figure with both sides capped at the
+  Code. The `rtk` report shows a second figure with both sides capped at the
   30,000-character Bash output limit.
 - Codex `token_count` events are cumulative per rollout, and `input_tokens`
   there already includes cached input. The Codex report detects forks from the
