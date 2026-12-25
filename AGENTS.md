@@ -32,8 +32,8 @@ and follow the same request de-duplication rule.
   records; owns the record dataclasses and the tool, attachment and system
   kind names.
 - `usage_analytics/request_turns.py`: one `Turn` per API request with the
-  `ContextItem`s added before it; `Session`, `DateWindow`, `load_sessions`,
-  `counted_turns`, `latest_working_session`.
+  `ContextItem`s added before it; `Session`, `DateWindow`, `CountingRule`
+  (the one definition of "counted"), `load_sessions`, `counted_turns`, `latest_working_session`.
 - `usage_analytics/context_carry.py`: `CarryIndex`, how many later requests
   re-read content added at a given point (stops at compaction).
 - `usage_analytics/context_sources.py`: the `Source` enum and `classify`, which

@@ -79,12 +79,28 @@ class DateWindow:
         return (not self.since or day >= self.since) and (not self.until or day <= self.until)
 
 
+class CountingRule:
+    """The one definition of "counted": the first copy of an event, dated inside the window.
+
+    Share one instance across transcripts: resumed and forked sessions copy earlier lines, with
+    their ids and timestamps, into a new file.
+    """
+
+    def __init__(self, window: DateWindow = DateWindow()):
+        self._window = window
+        self._seen: Set[str] = set()
+
+    def counts(self, event_id: str, timestamp: str) -> bool:
+        is_copy = event_id in self._seen
+        self._seen.add(event_id)
+        return not is_copy and self._window.contains(timestamp)
+
+
 class _SessionBuilder:
-    def __init__(self, seen_request_ids: Set[str], window: DateWindow, rtk_tool_ids: Set[str]):
+    def __init__(self, rule: CountingRule, rtk_tool_ids: Set[str]):
         self.turns: List[Turn] = []
         self.compaction_points: List[int] = []
-        self._seen = seen_request_ids
-        self._window = window
+        self._rule = rule
         self._rtk_tool_ids = rtk_tool_ids
         self._pending: List[ContextItem] = []
         self._tools: Dict[str, ToolCall] = {}
@@ -110,9 +126,8 @@ class _SessionBuilder:
                 timestamp=record.timestamp,
                 usage=record.usage,
                 added=self._pending,
-                counted=record.request_id not in self._seen and self._window.contains(record.timestamp),
+                counted=self._rule.counts(record.request_id, record.timestamp),
             )
-            self._seen.add(record.request_id)
             self._pending = []
             self.turns.append(current)
         elif record.usage.output > current.usage.output:
@@ -147,23 +162,22 @@ class _SessionBuilder:
             )
 
 
-def build_session(transcript: Transcript, seen_request_ids: Set[str], window: DateWindow) -> Session:
-    """`seen_request_ids` is shared across transcripts: resumed and forked sessions copy earlier lines."""
+def build_session(transcript: Transcript, rule: CountingRule) -> Session:
     rtk_tool_ids = {
         record.tool_use_id
         for record in transcript.records
         if isinstance(record, AttachmentRecord) and record.rtk_rewrite
     }
-    builder = _SessionBuilder(seen_request_ids, window, rtk_tool_ids)
+    builder = _SessionBuilder(rule, rtk_tool_ids)
     for record in transcript.records:
         builder.add(record)
     return Session(transcript=transcript, turns=builder.turns, compaction_points=builder.compaction_points)
 
 
 def load_sessions(projects_root: str, window: DateWindow = DateWindow()) -> List[Session]:
-    seen: Set[str] = set()
+    rule = CountingRule(window)
     return [
-        build_session(parse_transcript(path, projects_root), seen, window)
+        build_session(parse_transcript(path, projects_root), rule)
         for path in find_transcripts(projects_root)
     ]
 
