@@ -1,11 +1,12 @@
-"""Identify the leading usage history replayed into a forked Codex rollout."""
+"""Find the history a Codex rollout continues, and the part of it replayed at its start."""
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from usage_analytics.date_buckets import parse_utc
+from usage_analytics.date_buckets import parse_utc, utc_text
 
 TOKEN_COUNT_MARKER = '"token_count"'
 SESSION_META_MARKER = '"session_meta"'
@@ -19,15 +20,17 @@ class CodexRollout:
     session_id: str = ""
     parent_id: str = ""
     forked_at: str = ""
-    # Its history is in another rollout, which it names instead of replaying. After a resume that can
-    # be an earlier file with this same session id.
-    refers_to_history: bool = False
+    # Set when its history stays in another rollout: the thread to read it from, and the ordinal it
+    # stops before. Ordinals number the log lines of a thread across its files. After a resume in a
+    # new file, the thread is this same session.
+    history_id: Optional[str] = None
+    history_end: int = 0
     events: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def continues_history(self) -> bool:
         """Whether its cumulative counters can open with another rollout's usage in them."""
-        return self.refers_to_history or bool(self.parent_id)
+        return self.history_id is not None or bool(self.parent_id)
 
 
 def read_rollout_data(path: str) -> CodexRollout:
@@ -58,9 +61,14 @@ def read_rollout_data(path: str) -> CodexRollout:
                     parent_id = spawn.get("parent_thread_id") if isinstance(spawn, dict) else None
                 rollout.parent_id = parent_id if isinstance(parent_id, str) else ""
                 rollout.forked_at = entry.get("timestamp") or ""
-                rollout.refers_to_history = isinstance(payload.get("history_base"), dict)
+                base = payload.get("history_base")
+                if isinstance(base, dict):
+                    rollout.history_id = str(base.get("thread_id") or "")
+                    end = base.get("end_ordinal_exclusive")
+                    rollout.history_end = end if isinstance(end, int) else 0
             elif payload.get("type") == "token_count":
-                rollout.events.append({"timestamp": entry.get("timestamp") or "", **payload})
+                rollout.events.append({"timestamp": entry.get("timestamp") or "", "ordinal": entry.get("ordinal"),
+                                       **payload})
     # A self-reference is not evidence that another rollout's history was copied.
     if rollout.parent_id == rollout.session_id:
         rollout.parent_id = ""
@@ -113,25 +121,62 @@ def _rewritten_burst_end(events: List[Dict[str, Any]]) -> int:
     return end
 
 
-def replay_end(child: CodexRollout, parent: Optional[CodexRollout]) -> int:
-    """Return the event index after the replay, or zero when none is established."""
-    if not child.parent_id:
-        return 0
+def _is_before(event: Dict[str, Any], continuation: CodexRollout) -> bool:
+    """Whether an event of the thread `continuation` refers to comes before the point it goes on from."""
+    if isinstance(event["ordinal"], int):
+        return event["ordinal"] < continuation.history_end
+    logged, started = parse_utc(event["timestamp"]), parse_utc(continuation.forked_at)
+    return logged is None or started is None or logged <= started
+
+
+def _replayed(child: CodexRollout, history: List[Dict[str, Any]]) -> int:
+    """How many of the child's leading events repeat `history`, up to the time of the fork."""
     prefix = []
     forked_at = parse_utc(child.forked_at)
-    if parent is not None:
-        for index, signature in _requests(parent.events):
-            timestamp = parse_utc(parent.events[index]["timestamp"])
-            # Parent turns after the fork cannot mask the child's own requests.
-            if forked_at is not None and timestamp is not None and timestamp > forked_at:
-                break
-            prefix.append(signature)
-    matched = 0
+    for index, signature in _requests(history):
+        timestamp = parse_utc(history[index]["timestamp"])
+        # Parent turns after the fork cannot mask the child's own requests.
+        if forked_at is not None and timestamp is not None and timestamp > forked_at:
+            break
+        prefix.append(signature)
     end = 0
-    for index, signature in _requests(child.events):
+    for matched, (index, signature) in enumerate(_requests(child.events)):
         if matched == len(prefix) or signature != prefix[matched]:
             break
-        matched += 1
         end = index + 1
-    # Once anchored, stop permanently at the first mismatch, even in a dense burst.
-    return end if matched else _rewritten_burst_end(child.events)
+    return end
+
+
+class RolloutLineage:
+    """The rollouts by session, to follow a session's history across the files that hold it."""
+
+    def __init__(self, rollouts: Iterable[CodexRollout]) -> None:
+        self._files: Dict[str, List[CodexRollout]] = defaultdict(list)
+        for rollout in rollouts:
+            if rollout.session_id:
+                self._files[rollout.session_id].append(rollout)
+        for files in self._files.values():
+            if len(files) > 1:  # a resumed session; ordered by content, so that file names never decide
+                files.sort(key=lambda file: (file.history_end, utc_text(file.forked_at),
+                                             json.dumps(file.events, sort_keys=True)))
+
+    def _history(self, rollout: CodexRollout) -> List[Dict[str, Any]]:
+        """The usage events of a session up to the end of one of its files, oldest first."""
+        parts = [rollout.events]
+        while True:
+            # Each file starts where its own history ends, so this walks strictly backwards.
+            earlier = [file for file in self._files.get(rollout.history_id or "", [])
+                       if file.history_end < rollout.history_end]
+            if not earlier:
+                return [event for part in reversed(parts) for event in part]
+            parts.append([event for event in earlier[-1].events if _is_before(event, rollout)])
+            rollout = earlier[-1]
+
+    def replay_end(self, child: CodexRollout) -> int:
+        """Return the event index after the replay, or zero when none is established."""
+        if not child.parent_id:
+            return 0
+        # Once anchored, stop permanently at the first mismatch, even in a dense burst.
+        anchored = max((_replayed(child, self._history(file)) for file in self._files.get(child.parent_id, [])),
+                       default=0)
+        return anchored or _rewritten_burst_end(child.events)

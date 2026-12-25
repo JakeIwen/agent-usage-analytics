@@ -8,8 +8,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
-from usage_analytics.date_buckets import month_of, utc_day, utc_text, week_start
-from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, read_rollout_data, replay_end
+from usage_analytics.date_buckets import month_of, utc_day, week_start
+from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, RolloutLineage, read_rollout_data
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import DateWindow
 from usage_analytics.text_report import percent, section, table, tokens
@@ -115,12 +115,9 @@ def read_sessions(sessions_root: str, window: DateWindow) -> Tuple[List[CodexSes
     limits: Dict[str, float] = {}
     paths = sorted(glob.glob(os.path.join(sessions_root, "**", "*.jsonl"), recursive=True))
     rollouts = [read_rollout_data(path) for path in paths]
-    by_id: Dict[str, CodexRollout] = {}
-    # A resumed session has several rollouts; a replay starts with the events of its first one.
-    for rollout in sorted(rollouts, key=lambda rollout: utc_text(rollout.forked_at)):
-        by_id.setdefault(rollout.session_id, rollout)
+    lineage = RolloutLineage(rollouts)
     for rollout in rollouts:
-        skipped = replay_end(rollout, by_id.get(rollout.parent_id))
+        skipped = lineage.replay_end(rollout)
         session = _session_in_window(rollout, skipped, window)
         if session is not None:
             sessions.append(session)

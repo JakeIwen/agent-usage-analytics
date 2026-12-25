@@ -51,7 +51,8 @@ and follow the same request de-duplication rule.
 - `usage_analytics/reports/`: report modules with data functions plus
   `render(context) -> str`, and their report-local support modules.
 - `usage_analytics/reports/codex_forks.py`: marker-filtered Codex rollout reader,
-  parent and history metadata, matching replay prefixes and rewritten-burst fallback.
+  parent and history metadata, and `RolloutLineage`: a session's history across its
+  files, matching replay prefixes and rewritten-burst fallback.
 - `usage_analytics/cli.py`: argument parsing and the report registry.
 - `tests/transcript_fixtures.py`: builders for synthetic transcript lines and
   the `TranscriptCase` base class.
@@ -118,8 +119,10 @@ and follow the same request de-duplication rule.
 - A Codex rollout can open with another rollout's cumulative total and no replay.
   `session_meta.payload.history_base` (`thread_id`, `end_ordinal_exclusive`) then
   names the history; after a resume in a new file its `thread_id` is the session's
-  own id, so one id can own several rollouts, and a fork's replay is matched
-  against the earliest of them. For a rollout with a `history_base`
+  own id, so one id can own several rollouts. The `ordinal` on each log line
+  counts on across those files. `RolloutLineage` joins them, cutting each file at the
+  ordinal the next one goes on from (by time if lines have no ordinal), and matches a
+  fork's replay against every file's history, keeping the longest match. For a rollout with a `history_base`
   or a parent, the first snapshot past any replay adds only its `last_token_usage`
   (nothing if that has no input count). This is decided from the rollout's own
   metadata, not by finding the parent, which may be archived or deleted. With

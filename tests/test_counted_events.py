@@ -1,4 +1,5 @@
 """Every report figure covers the UTC date range and counts a resumed session's copied lines once."""
+import itertools
 import json
 import os
 import sqlite3
@@ -380,9 +381,10 @@ class RtkCountingTest(CountedEventsCase):
 
 
 class CodexRolloutCase(CountedEventsCase):
-    def write_rollout(self, events, name="rollout.jsonl", **metadata) -> None:
+    def write_rollout(self, events, name="rollout.jsonl", started=None, **metadata) -> None:
         with open(os.path.join(self.root, name), "w") as handle:
-            meta = {"type": "session_meta", "timestamp": events[0]["timestamp"], "payload": metadata}
+            meta = {"type": "session_meta", "timestamp": events[0]["timestamp"] if started is None else started,
+                    "payload": metadata}
             handle.write("".join(json.dumps(line) + "\n" for line in [meta, *events]))
 
     def assert_usage(self, options, sessions, total, cached, output) -> None:
@@ -551,3 +553,58 @@ class CodexInheritedBalanceTest(CodexRolloutCase):
                 self.write_rollout([token_count(AFTER, 400, 400, 300, 40, 10), token_count(LATER, 70, 470, 300, 47, 10)],
                                    name="c.jsonl", id="grandchild", forked_from_id="parent")
                 self.assert_usage((), 3, "1.57K", "63.7%", 157)
+
+    def write_resumed_parent(self, original, resumed, started=None) -> None:
+        """400 input in the original file up to line 40, where the resumed file goes on with 600."""
+        first = [token_count("2026-09-30T10:00:00Z", 400, 400, 300, 40, 10),
+                 # Added after the point the session was resumed from, so not part of its history.
+                 token_count("2026-09-30T10:01:00Z", 50, 450, 300, 45, 10)]
+        self.write_rollout([{**first[0], "ordinal": 39}, {**first[1], "ordinal": 40}],
+                           name=original, started=started, id="parent")
+        self.write_rollout([{**self.after_resume(BEFORE), "ordinal": 45}],
+                           name=resumed, started=started, **self.LINEAGES["resumed in a new file"])
+
+    def after_resume(self, timestamp):
+        event = token_count(timestamp, 600, 1_000, 800, 100, 10)
+        event["payload"]["info"]["last_token_usage"].update(
+            cached_input_tokens=500, output_tokens=60, reasoning_output_tokens=30)
+        return event
+
+    def test_replay_that_spans_both_files_of_a_resumed_parent(self):
+        for started in (None, "", AFTER):  # the files' own start: known, missing, or the same for both
+            for original, resumed in (("a.jsonl", "b.jsonl"), ("b.jsonl", "a.jsonl")):
+                with self.subTest(started=started, original=original):
+                    self.write_resumed_parent(original, resumed, started)
+                    self.write_rollout([
+                        token_count("2026-10-03T00:00:00.100Z", 400, 400, 300, 40, 10),
+                        self.after_resume("2026-10-03T00:00:00.200Z"),
+                        token_count("2026-10-03T00:00:09Z", 200, 1_200, 900, 120, 10),
+                    ], name="c.jsonl", started=AFTER, id="grandchild", forked_from_id="parent")
+                    # 450 and 600 in the parent's two files, and the child's own 200.
+                    self.assert_usage((), 3, "1.25K", "72.0%", 125)
+
+    def test_replay_that_spans_a_resume_dated_only_by_time(self):
+        for original, resumed in (("a.jsonl", "b.jsonl"), ("b.jsonl", "a.jsonl")):
+            with self.subTest(original=original):
+                self.write_rollout([token_count(BEFORE, 400, 400, 300, 40, 10), token_count(AFTER, 50, 450, 300, 45, 10)],
+                                   name=original, id="parent")
+                self.write_rollout([self.after_resume(FIRST)], name=resumed, **self.LINEAGES["resumed in a new file"])
+                self.write_rollout([
+                    token_count(AFTER, 400, 400, 300, 40, 10), self.after_resume(AFTER),
+                    token_count(LATER, 200, 1_200, 900, 120, 10),
+                ], name="c.jsonl", id="grandchild", forked_from_id="parent")
+                self.assert_usage((), 3, "1.25K", "72.0%", 125)
+
+    def test_parent_resumed_twice_from_one_point_gives_the_same_result_in_any_file_order(self):
+        for names in itertools.permutations(("a.jsonl", "b.jsonl", "c.jsonl")):
+            with self.subTest(names=names):
+                self.write_resumed_parent(names[0], names[1], started="")
+                other = token_count(BEFORE, 30, 430, 300, 43, 10)
+                other["payload"]["info"]["last_token_usage"].update(output_tokens=3, reasoning_output_tokens=1)
+                self.write_rollout([other], name=names[2], started="", **self.LINEAGES["resumed in a new file"])
+                self.write_rollout([
+                    token_count("2026-10-03T00:00:00.100Z", 400, 400, 300, 40, 10),
+                    self.after_resume("2026-10-03T00:00:00.200Z"),
+                    token_count("2026-10-03T00:00:09Z", 200, 1_200, 900, 120, 10),
+                ], name="d.jsonl", started=AFTER, id="grandchild", forked_from_id="parent")
+                self.assert_usage((), 4, "1.28K", "70.3%", 128)
