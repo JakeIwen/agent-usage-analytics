@@ -55,7 +55,8 @@ first request that included them. Within a range:
   but not counted, if it caused requests inside it.
 - Codex usage in a session that crosses the range is the part inside it. The
   weekly table puts all of that part in the week it starts in. Median
-  first-request sizes use only sessions whose first request is in the range.
+  first-request sizes use only sessions whose first request is in the range and has a
+  known size.
 - Tables of the current setup ignore the range: files and notes on disk, and the
   instruction files and skill listing of the latest main session.
 

@@ -630,3 +630,11 @@ class CodexInheritedBalanceTest(CodexRolloutCase):
         self.assert_usage((), 2, "1.20K", "75.0%", 120)
         self.write_replaying_fork(None, False)
         self.assert_usage((), 1, "1.00K", "80.0%", 100)
+
+    def test_opening_of_unknown_size_is_still_the_first_request(self):
+        events = self.continuation()
+        events[0]["payload"]["info"]["last_token_usage"] = None
+        self.write_rollout(events, **self.LINEAGES["fork that refers to its history"])
+        self.assertNotIn("2026-10  ", self.report("codex"))
+        self.write_rollout(self.continuation(), **self.LINEAGES["fork that refers to its history"])
+        self.assertEqual(self.row(self.report("codex"), "2026-10"), ["200"])

@@ -68,7 +68,10 @@ def _opening_usage(total: Dict[str, int], last: Dict[str, int]) -> Dict[str, int
 
 
 def _own_usage(rollout: CodexRollout, skipped: int) -> Iterator[Tuple[str, Dict[str, int], int]]:
-    """(timestamp, tokens added, request input) per usage event, past the first `skipped` events."""
+    """(timestamp, tokens added, request input) per usage event, past the first `skipped` events.
+
+    An opening of unknown size adds nothing but is still yielded, as the rollout's first request.
+    """
     previous: Dict[str, int] = {}  # empty while the counter's starting point is unknown
     for index, event in enumerate(rollout.events):
         info = event.get("info") or {}
@@ -85,7 +88,8 @@ def _own_usage(rollout: CodexRollout, skipped: int) -> Iterator[Tuple[str, Dict[
             added = _opening_usage(total, last)
         else:
             added = _usage_added(total, previous, last)
-        if any(added.values()):
+        unknown_size = rollout.continues_history and not previous and last.get("input_tokens") is None
+        if unknown_size or any(added.values()):
             yield event["timestamp"], added, last.get("input_tokens") or added["input_tokens"]
         previous = total
 
@@ -94,7 +98,7 @@ def _session_in_window(rollout: CodexRollout, skipped: int, window: DateWindow) 
     session: Optional[CodexSession] = None
     is_first = True
     for timestamp, added, request_input in _own_usage(rollout, skipped):
-        if window.contains(timestamp):
+        if any(added.values()) and window.contains(timestamp):
             if session is None:
                 session = CodexSession(day=utc_day(timestamp), first_request_input=request_input if is_first else 0)
             session.input += added["input_tokens"]
