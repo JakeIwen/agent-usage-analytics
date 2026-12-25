@@ -1,12 +1,12 @@
 """Context growth report: how large requests get, thinking kept in context, and cache misses."""
 from __future__ import annotations
 
-import datetime
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Dict, Optional, Sequence, Tuple
 
 from usage_analytics.context_carry import CarryIndex
+from usage_analytics.date_buckets import parse_utc
 from usage_analytics.model_names import is_gateway_model
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import Session, Turn, counted_turns
@@ -31,6 +31,7 @@ MISS_MODEL_SWITCH = "model switched"
 MISS_IDLE_OVER_LIFETIME = "idle over 1 hour"
 MISS_IDLE_MINUTES = "idle 5-60 minutes"
 MISS_NO_IDLE = "idle under 5 minutes"
+MISS_UNKNOWN_IDLE = "idle time unknown"
 
 
 @dataclass
@@ -78,17 +79,13 @@ def thinking_totals(sessions: Sequence[Session]) -> Dict[UsageGroup, ThinkingTot
     return dict(totals)
 
 
-def _seconds_between(earlier: str, later: str) -> float:
-    def parse(timestamp: str) -> datetime.datetime:
-        return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-
-    return (parse(later) - parse(earlier)).total_seconds()
-
-
 def _miss_reason(previous: Turn, turn: Turn) -> str:
     if previous.model != turn.model:
         return MISS_MODEL_SWITCH
-    idle = _seconds_between(previous.timestamp, turn.timestamp)
+    earlier, later = parse_utc(previous.timestamp), parse_utc(turn.timestamp)
+    if earlier is None or later is None:
+        return MISS_UNKNOWN_IDLE
+    idle = (later - earlier).total_seconds()
     if idle > CACHE_LIFETIME_SECONDS:
         return MISS_IDLE_OVER_LIFETIME
     return MISS_IDLE_MINUTES if idle > SHORT_CACHE_LIFETIME_SECONDS else MISS_NO_IDLE

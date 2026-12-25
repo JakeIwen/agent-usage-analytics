@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Sequence, Set, Tuple
 
 from usage_analytics.data_paths import project_label
+from usage_analytics.date_buckets import NO_DATE, utc_text
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import ItemOrigin, Session
 from usage_analytics.text_report import section, table, tokens
@@ -79,7 +80,7 @@ def render(context: ReportContext) -> str:
     blocks = stop_hook_blocks(context.sessions)
     run_rows = [[name, count] for name, count in runs.most_common() if name != "stops"]
     block_rows = [
-        [block.timestamp[:16], block.project, block.feedback_chars, block.extra_requests,
+        [utc_text(block.timestamp)[:16] or NO_DATE, block.project, block.feedback_chars, block.extra_requests,
          tokens(block.input_side), tokens(block.output)]
         for block in blocks
     ]

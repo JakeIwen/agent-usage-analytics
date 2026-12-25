@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
+from usage_analytics.date_buckets import utc_day, utc_text
 from usage_analytics.model_names import SYNTHETIC_MODEL
 from usage_analytics.transcript_records import (
     AssistantRecord,
@@ -48,12 +49,13 @@ class ContextItem:
 class Turn:
     """One API request and the content added since the previous one."""
 
-    request_id: str
+    request_id: str  # shared by the copies of a request in resumed and forked sessions
     model: str
     timestamp: str
     usage: TokenUsage
     added: List[ContextItem]
     counted: bool  # see CountingRule; an uncounted turn still adds content that later turns re-read
+    is_copy: bool = False  # True where another transcript, or an earlier line, holds the original
     tools: List[ToolCall] = field(default_factory=list)
 
 
@@ -71,49 +73,83 @@ class Session:
 
 @dataclass(frozen=True)
 class DateWindow:
-    """Inclusive UTC date range, YYYY-MM-DD; an empty bound is open."""
+    """Inclusive UTC date range, YYYY-MM-DD; an empty bound is open.
+
+    An event with no readable timestamp is inside only when both bounds are open.
+    """
 
     since: str = ""
     until: str = ""
 
     def contains(self, timestamp: str) -> bool:
-        day = timestamp[:10]
-        return (not self.since or day >= self.since) and (not self.until or day <= self.until)
+        if not self.since and not self.until:
+            return True
+        day = utc_day(timestamp)
+        return bool(day) and self.since <= day and (not self.until or day <= self.until)
 
-    def starts_after(self, timestamp: str) -> bool:
-        return bool(timestamp) and timestamp[:10] < self.since
+
+def _counted_event_id(record: Record, transcript: Transcript, index: int) -> str:
+    """Identity of a request or Stop-hook run, or "" for a record that is neither.
+
+    One without an id cannot be matched to a copy, so its place in the file makes it unique.
+    """
+    if isinstance(record, AssistantRecord) and record.model != SYNTHETIC_MODEL:
+        own_id = record.request_id
+    elif isinstance(record, SystemRecord) and record.subtype == SystemSubtype.STOP_HOOK_SUMMARY:
+        own_id = record.uuid
+    else:
+        return ""
+    return own_id or f"{transcript.path}#{index}"
 
 
 class CountingRule:
-    """The one definition of "counted": the first copy of an event, dated inside the window.
+    """The one definition of "counted": the original of an event, dated inside the window.
 
-    Share one instance across transcripts: resumed and forked sessions copy earlier lines, with
-    their ids and timestamps, into a new file.
+    Resumed and forked sessions copy earlier lines, usually with their ids and timestamps, into a
+    new file. The original is the earliest; between equal timestamps, one not marked as a forked
+    copy, then the one with less before it, then the one in the shorter transcript (a session that
+    was continued ends where its copy goes on). The path only settles what is left.
     """
 
-    def __init__(self, window: DateWindow = DateWindow()):
+    def __init__(self, transcripts: Iterable[Transcript], window: DateWindow = DateWindow()):
         self._window = window
-        self._seen: Set[str] = set()
+        best: Dict[str, Tuple] = {}
+        for transcript in transcripts:
+            in_file: Set[str] = set()
+            for index, record in enumerate(transcript.records):
+                event_id = _counted_event_id(record, transcript, index)
+                if not event_id or event_id in in_file:
+                    continue
+                in_file.add(event_id)
+                moment = utc_text(record.timestamp)
+                rank = (not moment, moment, record.is_forked_copy, index, len(transcript.records), transcript.path)
+                if event_id not in best or rank < best[event_id]:
+                    best[event_id] = rank
+        self._originals = {event_id: (rank[-1], rank[3]) for event_id, rank in best.items()}
 
-    def counts(self, event_id: str, timestamp: str) -> bool:
-        is_copy = event_id in self._seen
-        self._seen.add(event_id)
-        return not is_copy and self._window.contains(timestamp)
+    def is_original(self, event_id: str, transcript: Transcript, index: int) -> bool:
+        return self._originals[event_id] == (transcript.path, index)
+
+    def counts(self, event_id: str, transcript: Transcript, index: int) -> bool:
+        return self.is_original(event_id, transcript, index) and self._window.contains(
+            transcript.records[index].timestamp
+        )
 
 
 class _SessionBuilder:
-    def __init__(self, rule: CountingRule, rtk_tool_ids: Set[str]):
+    def __init__(self, transcript: Transcript, rule: CountingRule, rtk_tool_ids: Set[str]):
         self.turns: List[Turn] = []
         self.compaction_points: List[int] = []
         self.stop_hook_runs: List[SystemRecord] = []
+        self._transcript = transcript
         self._rule = rule
         self._rtk_tool_ids = rtk_tool_ids
         self._pending: List[ContextItem] = []
         self._tools: Dict[str, ToolCall] = {}
 
-    def add(self, record: Record) -> None:
+    def add(self, index: int, record: Record) -> None:
         if isinstance(record, AssistantRecord):
-            self._assistant(record)
+            self._assistant(index, record)
         elif isinstance(record, UserRecord):
             self._user(record)
         elif isinstance(record, AttachmentRecord):
@@ -121,21 +157,23 @@ class _SessionBuilder:
         elif record.subtype == SystemSubtype.COMPACT_BOUNDARY:
             self.compaction_points.append(len(self.turns))
         elif record.subtype == SystemSubtype.STOP_HOOK_SUMMARY:
-            if self._rule.counts(record.uuid or record.timestamp, record.timestamp):
+            if self._rule.counts(_counted_event_id(record, self._transcript, index), self._transcript, index):
                 self.stop_hook_runs.append(record)
 
-    def _assistant(self, record: AssistantRecord) -> None:
-        if record.model == SYNTHETIC_MODEL:
+    def _assistant(self, index: int, record: AssistantRecord) -> None:
+        event_id = _counted_event_id(record, self._transcript, index)
+        if not event_id:
             return
         current = self.turns[-1] if self.turns else None
-        if current is None or current.request_id != record.request_id:
+        if current is None or current.request_id != event_id:
             current = Turn(
-                request_id=record.request_id,
+                request_id=event_id,
                 model=record.model,
                 timestamp=record.timestamp,
                 usage=record.usage,
                 added=self._pending,
-                counted=self._rule.counts(record.request_id, record.timestamp),
+                counted=self._rule.counts(event_id, self._transcript, index),
+                is_copy=not self._rule.is_original(event_id, self._transcript, index),
             )
             self._pending = []
             self.turns.append(current)
@@ -177,9 +215,9 @@ def build_session(transcript: Transcript, rule: CountingRule) -> Session:
         for record in transcript.records
         if isinstance(record, AttachmentRecord) and record.rtk_rewrite
     }
-    builder = _SessionBuilder(rule, rtk_tool_ids)
-    for record in transcript.records:
-        builder.add(record)
+    builder = _SessionBuilder(transcript, rule, rtk_tool_ids)
+    for index, record in enumerate(transcript.records):
+        builder.add(index, record)
     return Session(
         transcript=transcript,
         turns=builder.turns,
@@ -189,11 +227,9 @@ def build_session(transcript: Transcript, rule: CountingRule) -> Session:
 
 
 def load_sessions(projects_root: str, window: DateWindow = DateWindow()) -> List[Session]:
-    rule = CountingRule(window)
-    return [
-        build_session(parse_transcript(path, projects_root), rule)
-        for path in find_transcripts(projects_root)
-    ]
+    transcripts = [parse_transcript(path, projects_root) for path in find_transcripts(projects_root)]
+    rule = CountingRule(transcripts, window)
+    return [build_session(transcript, rule) for transcript in transcripts]
 
 
 def latest_working_session(sessions: Iterable[Session]) -> Optional[Session]:
@@ -205,7 +241,7 @@ def latest_working_session(sessions: Iterable[Session]) -> Optional[Session]:
     candidates = [
         session for session in sessions if not session.is_subagent and len(session.turns) >= MIN_WORKING_REQUESTS
     ]
-    return max(candidates, key=lambda session: session.turns[0].timestamp, default=None)
+    return max(candidates, key=lambda session: utc_text(session.turns[0].timestamp), default=None)
 
 
 def counted_turns(sessions: Iterable[Session]) -> Iterator[Tuple[Session, Turn]]:

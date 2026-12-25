@@ -75,6 +75,7 @@ class AssistantRecord:
     model: str
     usage: TokenUsage
     tools: List[ToolCall]
+    is_forked_copy: bool = False  # marked by Claude Code as copied from another session
 
 
 @dataclass
@@ -104,6 +105,7 @@ class SystemRecord:
     timestamp: str
     subtype: str
     uuid: str = ""  # kept when a resumed session copies the record
+    is_forked_copy: bool = False
     hook_commands: List[str] = field(default_factory=list)
 
 
@@ -179,6 +181,7 @@ def _assistant_record(entry: Dict[str, Any]) -> AssistantRecord:
         model=message.get("model") or "",
         usage=_usage(message.get("usage") or {}),
         tools=[_tool_call(block) for block in blocks if block.get("type") == "tool_use"],
+        is_forked_copy=bool(entry.get("forkedFrom")),
     )
 
 
@@ -235,6 +238,7 @@ def _system_record(entry: Dict[str, Any]) -> SystemRecord:
         timestamp=entry.get("timestamp") or "",
         subtype=entry.get("subtype") or "",
         uuid=entry.get("uuid") or "",
+        is_forked_copy=bool(entry.get("forkedFrom")),
         hook_commands=[
             str(info.get("command") or "") for info in entry.get("hookInfos") or [] if isinstance(info, dict)
         ],

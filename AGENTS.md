@@ -43,7 +43,8 @@ and follow the same request de-duplication rule.
   subagent).
 - `usage_analytics/model_names.py`: gateway-model test and model family names.
 - `usage_analytics/token_rates.py`: characters-per-token constants.
-- `usage_analytics/date_buckets.py`: week and month buckets.
+- `usage_analytics/date_buckets.py`: reads timestamps as UTC (`parse_utc`,
+  `utc_day`); week and month buckets.
 - `usage_analytics/text_report.py`: token formatting and text tables.
 - `usage_analytics/reports/context.py`: `ReportContext`, the paths and lazily
   loaded sessions every report receives.
@@ -62,8 +63,15 @@ and follow the same request de-duplication rule.
   maximum double counts input, because the gateway's first line reports all
   input as uncached.
 - Resumed and forked sessions copy earlier lines into a new file, with their ids
-  and timestamps. `CountingRule` counts an event once across all files, and only
-  inside the date range. A figure that counts events (requests, content added,
+  and timestamps. `CountingRule` counts only the original of an event, and only
+  inside the date range. The original is the earliest copy, then one without
+  Claude Code's `forkedFrom` mark, then the one with less before it, then the one
+  in the shorter transcript; file order never decides unless all of those tie.
+  An event without an id is never taken for a copy.
+- Compare dates through `date_buckets`, never by slicing a timestamp: an offset
+  can put it on another UTC day. An event with no readable timestamp counts only
+  when no range is given.
+- A figure that counts events (requests, content added,
   reads, loads, calls, hook runs) takes counted ones only: `Turn.counted`,
   `counted_turns` or `Session.stop_hook_runs`, never `transcript.records`.
 - Uncounted turns still matter as context: counted requests re-read what they

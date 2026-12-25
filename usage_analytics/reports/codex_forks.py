@@ -1,10 +1,11 @@
 """Identify the leading usage history replayed into a forked Codex rollout."""
 from __future__ import annotations
 
-import datetime
 import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
+
+from usage_analytics.date_buckets import parse_utc
 
 TOKEN_COUNT_MARKER = '"token_count"'
 SESSION_META_MARKER = '"session_meta"'
@@ -57,14 +58,6 @@ def read_rollout_data(path: str) -> CodexRollout:
     return rollout
 
 
-def _timestamp(value: str) -> Optional[datetime.datetime]:
-    try:
-        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return parsed.replace(tzinfo=datetime.timezone.utc) if parsed.tzinfo is None else parsed
-    except (ValueError, TypeError):
-        return None
-
-
 def _requests(events: List[Dict[str, Any]]) -> List[Tuple[int, Tuple[int, ...]]]:
     """Match per-request counters, suppressing repeated cumulative snapshots."""
     requests = []
@@ -87,7 +80,7 @@ def _requests(events: List[Dict[str, Any]]) -> List[Tuple[int, Tuple[int, ...]]]
 
 def _rewritten_burst_end(events: List[Dict[str, Any]]) -> int:
     """Fallback for unavailable or unanchored parents, following ccusage's dense burst."""
-    timed = [(index, _timestamp(event["timestamp"])) for index, event in enumerate(events)
+    timed = [(index, parse_utc(event["timestamp"])) for index, event in enumerate(events)
              if (event.get("info") or {}).get("total_token_usage")
              or (event.get("info") or {}).get("last_token_usage")]
     timed = [(index, timestamp) for index, timestamp in timed if timestamp is not None]
@@ -104,7 +97,7 @@ def _rewritten_burst_end(events: List[Dict[str, Any]]) -> int:
         info = event.get("info") or {}
         if not info.get("total_token_usage") and not info.get("last_token_usage"):
             continue
-        timestamp = _timestamp(event["timestamp"])
+        timestamp = parse_utc(event["timestamp"])
         if timestamp is None or not 0 <= (timestamp - previous).total_seconds() <= REWRITTEN_BURST_PAUSE_SECONDS:
             break
         end, previous = index + 1, timestamp
@@ -116,10 +109,10 @@ def replay_end(child: CodexRollout, parent: Optional[CodexRollout]) -> int:
     if not child.parent_id:
         return 0
     prefix = []
-    forked_at = _timestamp(child.forked_at)
+    forked_at = parse_utc(child.forked_at)
     if parent is not None:
         for index, signature in _requests(parent.events):
-            timestamp = _timestamp(parent.events[index]["timestamp"])
+            timestamp = parse_utc(parent.events[index]["timestamp"])
             # Parent turns after the fork cannot mask the child's own requests.
             if forked_at is not None and timestamp is not None and timestamp > forked_at:
                 break

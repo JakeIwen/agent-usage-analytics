@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Sequence, Tuple
 
 from usage_analytics.data_paths import project_label
-from usage_analytics.date_buckets import week_start
+from usage_analytics.date_buckets import NO_DATE, utc_day, week_start
 from usage_analytics.model_names import model_family
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import Session, counted_turns
@@ -84,8 +84,8 @@ def largest_main_sessions(sessions: Sequence[Session], limit: int = LARGEST_SESS
             SessionSize(
                 session=session.transcript.session[:8],
                 project=project_label(session.transcript.project),
-                first_day=turns[0].timestamp[:10],
-                last_day=turns[-1].timestamp[:10],
+                first_day=utc_day(turns[0].timestamp) or NO_DATE,
+                last_day=utc_day(turns[-1].timestamp) or NO_DATE,
                 requests=len(turns),
                 input_side=sum(turn.usage.context for turn in turns),
                 peak_context=max(turn.usage.context for turn in turns),

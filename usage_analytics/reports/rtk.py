@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Sequence
 
+from usage_analytics.date_buckets import NO_DATE, utc_day
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import Session
 from usage_analytics.text_report import percent, section, table, tokens
@@ -144,7 +145,7 @@ def _history_text(commands: Sequence[RtkCommand]) -> List[str]:
     raw = sum(command.raw_tokens for command in commands)
     over_cap = [command for command in commands if command.raw_tokens > CAP_TOKENS]
     unchanged = sum(1 for command in commands if command.saved_tokens <= 0)
-    days = sorted(command.timestamp[:10] for command in commands)
+    days = sorted(utc_day(command.timestamp) or NO_DATE for command in commands)
     return [
         f"RTK log: {len(commands)} commands, {days[0]} to {days[-1]}",
         f"Claimed saving: {tokens(claimed)} of {tokens(raw)} raw ({percent(claimed, raw)})",
@@ -168,7 +169,7 @@ def _categories_table(commands: Sequence[RtkCommand]) -> str:
 def _largest_table(commands: Sequence[RtkCommand]) -> str:
     largest = sorted(commands, key=lambda command: -command.saved_tokens)[:LARGEST_COMMANDS_SHOWN]
     rows = [
-        [command.original[:70], command.timestamp[:10], tokens(command.saved_tokens), tokens(capped_saving(command))]
+        [command.original[:70], utc_day(command.timestamp) or NO_DATE, tokens(command.saved_tokens), tokens(capped_saving(command))]
         for command in largest
     ]
     return table(["largest claimed savings", "date", "claimed", "capped"], rows)

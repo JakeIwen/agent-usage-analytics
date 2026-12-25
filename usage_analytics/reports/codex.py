@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
-from usage_analytics.date_buckets import month_of, week_start
+from usage_analytics.date_buckets import month_of, utc_day, week_start
 from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, read_rollout_data, replay_end
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import DateWindow
@@ -69,7 +69,7 @@ def _session_in_window(rollout: CodexRollout, skipped: int, window: DateWindow) 
     for timestamp, added, request_input in _own_usage(rollout, skipped):
         if window.contains(timestamp):
             if session is None:
-                session = CodexSession(day=timestamp[:10], first_request_input=request_input if is_first else 0)
+                session = CodexSession(day=utc_day(timestamp), first_request_input=request_input if is_first else 0)
             session.input += added["input_tokens"]
             session.cached_input += added["cached_input_tokens"]
             session.output += added["output_tokens"]
@@ -82,8 +82,9 @@ def _limit_readings(rollout: CodexRollout, skipped: int, window: DateWindow) -> 
     # Replayed events carry the parent's old readings under the fork's timestamp.
     for event in rollout.events[skipped:]:
         used = ((event.get("rate_limits") or {}).get("primary") or {}).get("used_percent")
-        if used is not None and event["timestamp"] and window.contains(event["timestamp"]):
-            yield event["timestamp"][:10], used
+        day = utc_day(event["timestamp"])
+        if used is not None and day and window.contains(day):
+            yield day, used
 
 
 def read_sessions(sessions_root: str, window: DateWindow) -> Tuple[List[CodexSession], Dict[str, float]]:
