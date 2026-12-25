@@ -118,7 +118,8 @@ and follow the same request de-duplication rule.
 - A Codex rollout can open with another rollout's cumulative total and no replay.
   `session_meta.payload.history_base` (`thread_id`, `end_ordinal_exclusive`) then
   names the history; after a resume in a new file its `thread_id` is the session's
-  own id, so one id can own several rollouts. For a rollout with a `history_base`
+  own id, so one id can own several rollouts, and a fork's replay is matched
+  against the earliest of them. For a rollout with a `history_base`
   or a parent, the first snapshot past any replay adds only its `last_token_usage`
   (nothing if that has no input count). This is decided from the rollout's own
   metadata, not by finding the parent, which may be archived or deleted. With

@@ -14,6 +14,7 @@ BEFORE = "2026-09-30T23:59:59Z"
 FIRST = "2026-10-01T00:00:00Z"
 LAST = "2026-10-02T23:59:59Z"
 AFTER = "2026-10-03T00:00:00Z"
+LATER = "2026-10-03T00:00:05Z"
 RANGE = ("--since", "2026-10-01", "--until", "2026-10-02")
 MAIN = UsageGroup.CLAUDE_MAIN.value
 NOTE = "/repo/.agent/handoffs/note.md"
@@ -541,3 +542,12 @@ class CodexInheritedBalanceTest(CodexRolloutCase):
             with self.subTest(metadata=metadata):
                 self.write_rollout(self.continuation(), **metadata)
                 self.assert_usage((), 1, "1.50K", "66.7%", 150)
+
+    def test_replay_is_matched_against_the_first_file_of_a_resumed_parent(self):
+        for first, resumed in (("a.jsonl", "b.jsonl"), ("b.jsonl", "a.jsonl")):
+            with self.subTest(first=first):
+                self.write_parent(first)
+                self.write_rollout(self.continuation(), name=resumed, **self.LINEAGES["resumed in a new file"])
+                self.write_rollout([token_count(AFTER, 400, 400, 300, 40, 10), token_count(LATER, 70, 470, 300, 47, 10)],
+                                   name="c.jsonl", id="grandchild", forked_from_id="parent")
+                self.assert_usage((), 3, "1.57K", "63.7%", 157)
