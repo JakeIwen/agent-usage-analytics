@@ -1,7 +1,9 @@
 """Every report figure covers the UTC date range and counts a resumed session's copied lines once."""
+import json
 import os
 import sqlite3
 
+from tests.test_report_codex import token_count
 from tests.transcript_fixtures import TranscriptCase, assistant, attachment, prompt, system, tool_result, tool_use
 from usage_analytics.context_sources import Source
 from usage_analytics.reports.instructions import CHANNEL_READ, CHANNEL_START
@@ -311,3 +313,44 @@ class RtkCountingTest(CountedEventsCase):
         text = self.report("rtk")
         self.assertIn("Bash calls in transcripts: 2,", text)
         self.assertIn("Calls starting with `rtk proxy`: 1, of which 1 repeat", text)
+
+
+class CodexCountingTest(CountedEventsCase):
+    def write_rollout(self, events, name="rollout.jsonl", **metadata) -> None:
+        with open(os.path.join(self.root, name), "w") as handle:
+            meta = {"type": "session_meta", "timestamp": events[0]["timestamp"], "payload": metadata}
+            handle.write("".join(json.dumps(line) + "\n" for line in [meta, *events]))
+
+    def write_four_days(self) -> None:
+        self.write_rollout([
+            token_count(BEFORE, 1_000, 1_000, 800, 100, 10), token_count(FIRST, 1_500, 2_500, 2_000, 140, 20),
+            token_count(LAST, 2_000, 4_500, 3_500, 200, 30), token_count(AFTER, 9_000, 13_500, 9_000, 900, 40),
+        ])
+
+    def test_session_that_crosses_the_range_contributes_its_usage_inside_it(self):
+        self.write_four_days()
+        text = self.report("codex", *RANGE)
+        self.assertIn("Sessions with usage: 1\nInput: 3.50K, from cache: 77.1%\nOutput: 100, of which reasoning 50",
+                      text)
+        self.assertEqual(self.row(text, "2026-09-28"), ["1", "3.50K", "77.1%", "100"])
+        self.assertNotIn("10%", text)
+        self.assertNotIn("40%", text)
+
+    def test_first_request_size_belongs_to_the_day_the_session_started(self):
+        self.write_four_days()
+        self.assertNotIn("2026-10  ", self.report("codex", *RANGE))
+        self.assertEqual(self.row(self.report("codex", "--until", "2026-09-30"), "2026-09"), ["1.00K"])
+
+    def test_repeated_counter_in_the_range_is_not_usage(self):
+        self.write_rollout([token_count(BEFORE, 1_000, 1_000, 0, 100, 10), token_count(FIRST, 1_000, 1_000, 0, 100, 10)])
+        self.assertIn("Sessions with usage: 0\n", self.report("codex", *RANGE))
+
+    def test_fork_that_crosses_the_range_still_skips_the_parents_usage(self):
+        self.write_rollout([token_count(BEFORE, 1_000, 1_000, 0, 100, 10)], name="a.jsonl", id="parent")
+        self.write_rollout([
+            token_count(BEFORE, 1_000, 1_000, 0, 100, 10), token_count(BEFORE, 200, 1_200, 0, 120, 10),
+            token_count(FIRST, 300, 1_500, 0, 150, 10),
+        ], name="b.jsonl", id="child", forked_from_id="parent")
+        self.assertIn("Input: 300,", self.report("codex", *RANGE))
+        # The parent's own 1,000 and the 200 the child added that day.
+        self.assertIn("Input: 1.20K,", self.report("codex", "--until", "2026-09-30"))

@@ -52,6 +52,9 @@ first request that included them. Within a range:
   already loaded it, even before the range.
 - A blocked stop is dated by the request that carried its feedback, and its
   extra requests are those inside the range.
+- Codex usage in a session that crosses the range is the part inside it. The
+  weekly table puts all of that part in the week it starts in. Median
+  first-request sizes use only sessions whose first request is in the range.
 - Tables of the current setup ignore the range: files and notes on disk, and the
   instruction files and skill listing of the latest main session.
 

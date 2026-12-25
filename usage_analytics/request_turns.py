@@ -80,6 +80,9 @@ class DateWindow:
         day = timestamp[:10]
         return (not self.since or day >= self.since) and (not self.until or day <= self.until)
 
+    def starts_after(self, timestamp: str) -> bool:
+        return bool(timestamp) and timestamp[:10] < self.since
+
 
 class CountingRule:
     """The one definition of "counted": the first copy of an event, dated inside the window.

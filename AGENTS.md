@@ -94,7 +94,8 @@ and follow the same request de-duplication rule.
   parents by `session_meta.payload.id`. Self-references are ignored. It skips
   leading per-request usage matching the parent's raw stream only up to the
   child's metadata timestamp, then subtracts the cumulative counters at the end
-  of that replay. The child's date and first-request size come from its own
+  of that replay. With `--since`, the last counter before the range is subtracted
+  the same way. The child's date and first-request size come from its own
   usage. Replayed events are stamped with the fork time but carry the parent's
   older weekly-limit readings, so their readings are skipped too. Missing or unanchored parents
   use ccusage's dense rewritten-burst heuristic: at least two opening usage

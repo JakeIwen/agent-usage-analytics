@@ -19,8 +19,10 @@ LIMIT_DAYS_SHOWN = 21
 
 @dataclass
 class CodexSession:
-    day: str
-    first_request_input: int
+    """One rollout's usage inside the date range."""
+
+    day: str  # of its first usage in the range
+    first_request_input: int  # 0 when the first request was before the range
     input: int  # includes cached input
     cached_input: int
     output: int
@@ -35,11 +37,18 @@ class WeekTotal:
     output: int = 0
 
 
-def _summarize_rollout(rollout: CodexRollout, skipped: int) -> Tuple[Optional[CodexSession], Dict[str, float]]:
-    """One rollout's own usage and daily highest limit readings, past its first `skipped` events."""
+def _summarize_rollout(
+    rollout: CodexRollout, skipped: int, window: DateWindow
+) -> Tuple[Optional[CodexSession], Dict[str, float]]:
+    """One rollout's own usage and daily highest limit readings, past its first `skipped` events.
+
+    Counters are cumulative, so usage in the window is the last counter in it less the baseline:
+    the last counter before it, or the one inherited from a parent.
+    """
     first_input = 0
+    began_earlier = False
     totals: Dict[str, int] = {}
-    inherited: Dict[str, int] = {}
+    baseline: Dict[str, int] = {}
     day = ""
     limits: Dict[str, float] = {}
     for index, event in enumerate(rollout.events):
@@ -47,25 +56,29 @@ def _summarize_rollout(rollout: CodexRollout, skipped: int) -> Tuple[Optional[Co
         total = info.get("total_token_usage")
         if total:
             if index < skipped:
-                inherited = total
-            elif not skipped or total != inherited:
+                baseline = total
+            elif window.starts_after(event["timestamp"]):
+                began_earlier = began_earlier or total != baseline
+                baseline = total
+            elif total != baseline and window.contains(event["timestamp"]):
                 totals = total
                 day = day or event["timestamp"][:10]
                 first_input = first_input or (info.get("last_token_usage") or {}).get("input_tokens") or 0
                 if skipped and not first_input:
-                    first_input = max(0, (total.get("input_tokens") or 0) - (inherited.get("input_tokens") or 0))
+                    first_input = max(0, (total.get("input_tokens") or 0) - (baseline.get("input_tokens") or 0))
         used = ((event.get("rate_limits") or {}).get("primary") or {}).get("used_percent")
         # Replayed events carry the parent's old readings under the fork's timestamp.
         if used is not None and event["timestamp"] and index >= skipped:
             reading_day = event["timestamp"][:10]
-            limits[reading_day] = max(limits.get(reading_day, 0.0), used)
+            if window.contains(reading_day):
+                limits[reading_day] = max(limits.get(reading_day, 0.0), used)
     if not totals:
         return None, limits
-    if inherited:
-        totals = {key: max(0, (totals.get(key) or 0) - (inherited.get(key) or 0)) for key in TOKEN_FIELDS}
+    if baseline:
+        totals = {key: max(0, (totals.get(key) or 0) - (baseline.get(key) or 0)) for key in TOKEN_FIELDS}
     session = CodexSession(
         day=day,
-        first_request_input=first_input,
+        first_request_input=0 if began_earlier else first_input,
         input=totals.get("input_tokens") or 0,
         cached_input=totals.get("cached_input_tokens") or 0,
         output=totals.get("output_tokens") or 0,
@@ -82,12 +95,11 @@ def read_sessions(sessions_root: str, window: DateWindow) -> Tuple[List[CodexSes
     by_id = {rollout.session_id: rollout for rollout in rollouts if rollout.session_id}
     for rollout in rollouts:
         skipped = replay_end(rollout, by_id.get(rollout.parent_id))
-        session, readings = _summarize_rollout(rollout, skipped)
-        if session is not None and window.contains(session.day):
+        session, readings = _summarize_rollout(rollout, skipped, window)
+        if session is not None:
             sessions.append(session)
         for day, used in readings.items():
-            if window.contains(day):
-                limits[day] = max(limits.get(day, 0.0), used)
+            limits[day] = max(limits.get(day, 0.0), used)
     return sessions, limits
 
 
