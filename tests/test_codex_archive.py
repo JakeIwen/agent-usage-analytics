@@ -1,11 +1,21 @@
 """The codex report covers active and archived rollouts together and counts each rollout once."""
+import contextlib
+import glob
+import io
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+from unittest import mock
 
 from tests.test_counted_events import AFTER, BEFORE, FIRST, LAST, RANGE, CodexRolloutCase
 from tests.test_report_codex import token_count
+from usage_analytics.cli import main
+from usage_analytics.reports.codex import read_sessions, render
+from usage_analytics.reports.codex_forks import read_rollouts
+from usage_analytics.reports.context import ReportContext
+from usage_analytics.request_turns import DateWindow
 
 ACTIVE = "sessions/2026/10/01/"
 ARCHIVED = "archived_sessions/"
@@ -137,3 +147,34 @@ class CodexArchiveTest(CodexRolloutCase):
         self.assert_usage(("--until", "2026-09-30"), 2, 300, "0.0%", 30)
         self.assert_usage(RANGE, 2, 70, "0.0%", 7)
         self.assert_usage(("--since", "2026-10-03"), 2, 12, "0.0%", 3)
+
+    def test_a_directory_given_alone_is_one_root(self):
+        active = os.path.join(self.root, "sessions")
+        self.write_rollout([token_count(FIRST, 100, 100, 50, 10, 35)], name=ACTIVE + "a.jsonl", id="a")
+        search = glob.glob
+
+        def search_inside_the_root(pattern, **options):
+            self.assertTrue(pattern.startswith(active), pattern)  # never let a wrong root reach the disk
+            return search(pattern, **options)
+
+        with mock.patch("glob.glob", search_inside_the_root):
+            listed = read_sessions([active], DateWindow())
+            self.assertEqual([session.input for session in listed[0]], [100])
+            for root in (active, Path(active), [Path(active)], (active,)):
+                with self.subTest(root=root):
+                    self.assertEqual(read_sessions(root, DateWindow()), listed)
+                    self.assertEqual(len(read_rollouts(root)), 1)
+                    self.assertIn("Input: 100,", render(ReportContext(codex_sessions=root)))
+
+    def test_roots_that_name_no_directory_are_refused(self):
+        with mock.patch("glob.glob", side_effect=AssertionError("searched")):
+            for root in ("", [""], [self.root, ""], []):
+                with self.subTest(root=root), self.assertRaises(ValueError):
+                    read_sessions(root, DateWindow())
+            for root in (None, 7, b"/tmp", [None], [b"/tmp"], [[self.root]]):
+                with self.subTest(root=root), self.assertRaises(TypeError):
+                    read_sessions(root, DateWindow())
+            with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as stopped:
+                main(["codex", "--codex-sessions", ""])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("--codex-sessions", errors.getvalue())

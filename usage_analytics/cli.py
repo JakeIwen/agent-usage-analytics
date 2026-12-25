@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--since", default="", metavar="YYYY-MM-DD", help="first UTC day to include")
     parser.add_argument("--until", default="", metavar="YYYY-MM-DD", help="last UTC day to include")
     parser.add_argument("--claude-projects", default=data_paths.CLAUDE_PROJECTS, metavar="DIR")
-    parser.add_argument("--codex-sessions", action="append", metavar="DIR",
+    parser.add_argument("--codex-sessions", action="append", type=data_paths.root_path, metavar="DIR",
                         help="read this directory instead of the active and archived sessions; repeat for several")
     parser.add_argument("--rtk-history-db", default=data_paths.RTK_HISTORY_DB, metavar="FILE")
     parser.add_argument("--repos-root", default=data_paths.REPOS_ROOT, metavar="DIR")

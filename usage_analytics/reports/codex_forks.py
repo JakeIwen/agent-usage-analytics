@@ -6,8 +6,9 @@ import json
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
+from usage_analytics.data_paths import PathLike, root_paths
 from usage_analytics.date_buckets import parse_utc, utc_text
 
 TOKEN_COUNT_MARKER = '"token_count"'
@@ -98,9 +99,9 @@ def _without_copies(rollouts: Sequence[CodexRollout]) -> List[CodexRollout]:
     return [rollout for rollout in rollouts if id(rollout) in kept]
 
 
-def read_rollouts(directories: Sequence[str]) -> List[CodexRollout]:
-    """Every rollout under the directories, once, however many of them hold a copy."""
-    paths = {path for directory in directories
+def read_rollouts(directories: Union[PathLike, Sequence[PathLike]]) -> List[CodexRollout]:
+    """Every rollout under one directory or several, once, however many of them hold a copy."""
+    paths = {path for directory in root_paths(directories)
              for path in glob.glob(os.path.join(directory, "**", "*.jsonl"), recursive=True)}
     return _without_copies([read_rollout_data(path) for path in sorted(paths)])
 

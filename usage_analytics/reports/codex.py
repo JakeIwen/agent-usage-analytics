@@ -4,8 +4,9 @@ from __future__ import annotations
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
+from usage_analytics.data_paths import PathLike
 from usage_analytics.date_buckets import month_of, utc_day, week_start
 from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, RolloutLineage, read_rollouts
 from usage_analytics.reports.context import ReportContext
@@ -116,7 +117,9 @@ def _limit_readings(rollout: CodexRollout, skipped: int, window: DateWindow) -> 
             yield day, used
 
 
-def read_sessions(directories: Sequence[str], window: DateWindow) -> Tuple[List[CodexSession], Dict[str, float]]:
+def read_sessions(
+    directories: Union[PathLike, Sequence[PathLike]], window: DateWindow
+) -> Tuple[List[CodexSession], Dict[str, float]]:
     sessions: List[CodexSession] = []
     limits: Dict[str, float] = {}
     rollouts = read_rollouts(directories)

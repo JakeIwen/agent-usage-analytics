@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Union
 
 from usage_analytics import data_paths
 from usage_analytics.request_turns import DateWindow, Session, load_sessions
@@ -11,7 +11,7 @@ from usage_analytics.request_turns import DateWindow, Session, load_sessions
 @dataclass
 class ReportContext:
     claude_projects: str = data_paths.CLAUDE_PROJECTS
-    codex_sessions: Sequence[str] = data_paths.CODEX_SESSION_DIRS
+    codex_sessions: Union[data_paths.PathLike, Sequence[data_paths.PathLike]] = data_paths.CODEX_SESSION_DIRS
     rtk_history_db: str = data_paths.RTK_HISTORY_DB
     repos_root: str = data_paths.REPOS_ROOT
     global_claude_md: str = data_paths.GLOBAL_CLAUDE_MD

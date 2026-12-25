@@ -29,7 +29,8 @@ and follow the same request de-duplication rule.
 ## Where things live
 
 - `usage_analytics/data_paths.py`: default log and config locations, handoff
-  directory name, project-label shortening.
+  directory name, project-label shortening, and `root_paths`, which every reader that
+  takes one directory or several passes them through.
 - `usage_analytics/transcript_records.py`: parses transcript JSONL into typed
   records; owns the record dataclasses and the tool, attachment and system
   kind names.

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import os
+from typing import List, Sequence, Union
+
+PathLike = Union[str, "os.PathLike[str]"]
 
 HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.path.join(HOME, ".claude")
@@ -22,3 +25,21 @@ def project_label(project: str) -> str:
     """Shorten a transcript project directory name: -Users-name-dev-scripts -> ~-dev-scripts"""
     home_slug = HOME.replace(os.sep, "-")
     return "~" + project[len(home_slug):] if project.startswith(home_slug) else project
+
+
+def root_path(root: PathLike) -> str:
+    """One directory to search. An empty name is refused: a search from it would read other files."""
+    if not isinstance(root, (str, os.PathLike)):
+        raise TypeError(f"a log directory must be a string or a path, not {type(root).__name__}")
+    path = os.fspath(root)
+    if not isinstance(path, str) or not path:
+        raise ValueError("a log directory needs a name")
+    return path
+
+
+def root_paths(roots: Union[PathLike, Sequence[PathLike]]) -> List[str]:
+    """The directories to search. One given alone counts as one, not as its characters."""
+    paths = [root_path(root) for root in ([roots] if isinstance(roots, (str, os.PathLike)) else roots)]
+    if not paths:
+        raise ValueError("no log directory given")
+    return paths
