@@ -39,5 +39,8 @@ class CompositionTest(TranscriptCase):
     def test_reports_render_as_text(self):
         self.write_session()
         context = ReportContext(claude_projects=self.root)
-        self.assertIn("file reads", report_composition.render(context))
-        self.assertIn(UsageGroup.CLAUDE_MAIN.value, report_totals.render(context))
+        # source, input tokens, share, added once, re-read
+        self.assertRegex(report_composition.render(context), r"user prompts and subagent briefs +200 +6\.2% +100 +2x")
+        # group, requests, input, from cache, cache writes, output, thinking, average context
+        self.assertRegex(report_totals.render(context),
+                         UsageGroup.CLAUDE_MAIN.value + r" +2 +3\.20K +31\.2% +2\.20K +150 +26\.7% +1\.60K")

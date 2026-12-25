@@ -23,7 +23,10 @@ class ContextCarryTest(TranscriptCase):
         self.assertEqual(carry.output_requests(1), 0)
         self.assertAlmostEqual(carry.item_tokens(0, 240), 2 * 240 / CLAUDE_5_CHARS_PER_TOKEN)
 
-    def test_requests_that_are_not_counted_add_nothing(self):
+    def test_requests_that_are_not_counted_are_not_counted_as_rereads(self):
         self.write_three_requests()
         (session,) = self.load(DateWindow(since="2026-10-02"))
-        self.assertEqual(CarryIndex(session).item_requests(0), 1)
+        carry = CarryIndex(session)
+        self.assertEqual(carry.item_requests(0), 1)
+        # Reports charge content through item_tokens, which keeps its own running total.
+        self.assertAlmostEqual(carry.item_tokens(0, 240), 240 / CLAUDE_5_CHARS_PER_TOKEN)
