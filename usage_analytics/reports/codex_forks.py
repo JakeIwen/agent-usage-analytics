@@ -105,6 +105,11 @@ def read_rollouts(directories: Sequence[str]) -> List[CodexRollout]:
     return _without_copies([read_rollout_data(path) for path in sorted(paths)])
 
 
+def _amounts(usage: Dict[str, int]) -> Tuple[int, ...]:
+    """Usage as comparable values: Codex versions differ in which zero fields they log."""
+    return tuple(usage.get(key) or 0 for key in REPLAY_FIELDS)
+
+
 def _requests(events: List[Dict[str, Any]]) -> List[Tuple[int, Tuple[int, ...]]]:
     """Match per-request counters, suppressing repeated cumulative snapshots."""
     requests = []
@@ -119,7 +124,7 @@ def _requests(events: List[Dict[str, Any]]) -> List[Tuple[int, Tuple[int, ...]]]
             usage = {key: max(0, (total.get(key) or 0) - (previous.get(key) or 0)) for key in REPLAY_FIELDS}
         if total:
             previous = total
-        signature = tuple(usage.get(key) or 0 for key in REPLAY_FIELDS)
+        signature = _amounts(usage)
         if any(signature):
             requests.append((index, signature))
     return requests
@@ -159,8 +164,8 @@ def _is_before(event: Dict[str, Any], continuation: CodexRollout) -> bool:
     return logged is None or started is None or logged <= started
 
 
-def _counter(event: Dict[str, Any]) -> Dict[str, int]:
-    return (event.get("info") or {}).get("total_token_usage") or {}
+def _counter(event: Dict[str, Any]) -> Tuple[int, ...]:
+    return _amounts((event.get("info") or {}).get("total_token_usage") or {})
 
 
 def _replayed(child: CodexRollout, history: List[Dict[str, Any]]) -> int:
@@ -182,7 +187,7 @@ def _replayed(child: CodexRollout, history: List[Dict[str, Any]]) -> int:
     for index, signature in _requests(child.events):
         counter = _counter(child.events[index])
         if position == len(prefix) or signature != prefix[position][0]:
-            later = range(position + 1, len(prefix)) if position and counter else ()
+            later = range(position + 1, len(prefix)) if position and any(counter) else ()
             position = next((place for place in later if prefix[place] == (signature, counter)), -1)
             if position < 0:
                 break

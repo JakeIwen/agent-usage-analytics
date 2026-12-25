@@ -643,8 +643,10 @@ class CodexInheritedBalanceTest(CodexRolloutCase):
         """The parent made requests of 100, 250 and 650; the fork opens with the first and one of 650."""
         self.write_rollout([token_count(BEFORE, 100, 100, 0, 10, 10), token_count(BEFORE, 250, 350, 0, 35, 10),
                             token_count(BEFORE, 650, 1_000, 0, 100, 10)], name="a.jsonl", id="parent")
-        self.write_rollout([token_count(FIRST, 100, 100, 0, 10, 10),
-                            token_count(FIRST, 650, second_total, 0, second_total // 10, 10),
+        replayed = token_count(FIRST, 650, second_total, 0, second_total // 10, 10)
+        for usage in ("total_token_usage", "last_token_usage"):  # the fork's Codex is newer and logs one more field
+            replayed["payload"]["info"][usage]["cache_write_input_tokens"] = 0
+        self.write_rollout([token_count(FIRST, 100, 100, 0, 10, 10), replayed,
                             token_count(LAST, 200, second_total + 200, 0, second_total // 10 + 20, 10)],
                            name="b.jsonl", id="child", forked_from_id="parent")
 
