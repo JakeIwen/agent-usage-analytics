@@ -24,10 +24,10 @@ class CodexRollout:
     parent_id: str = ""
     forked_at: str = ""
     # Set when its history stays in another rollout: the thread to read it from, and the ordinal it
-    # stops before. Ordinals number the log lines of a thread across its files. After a resume in a
-    # new file, the thread is this same session.
+    # stops before (None if not logged). Ordinals number the log lines of a thread across its files.
+    # After a resume in a new file, the thread is this same session.
     history_id: Optional[str] = None
-    history_end: int = 0
+    history_end: Optional[int] = 0
     events: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -68,7 +68,7 @@ def read_rollout_data(path: str) -> CodexRollout:
                 if isinstance(base, dict):
                     rollout.history_id = str(base.get("thread_id") or "")
                     end = base.get("end_ordinal_exclusive")
-                    rollout.history_end = end if isinstance(end, int) else 0
+                    rollout.history_end = end if isinstance(end, int) else None
             elif payload.get("type") == "token_count":
                 rollout.events.append({"timestamp": entry.get("timestamp") or "", "ordinal": entry.get("ordinal"),
                                        **payload})
@@ -178,10 +178,18 @@ def _rewritten_burst_end(events: List[Dict[str, Any]]) -> int:
 
 def _is_before(event: Dict[str, Any], continuation: CodexRollout) -> bool:
     """Whether an event of the thread `continuation` refers to comes before the point it goes on from."""
-    if isinstance(event["ordinal"], int):
+    if isinstance(event["ordinal"], int) and continuation.history_end is not None:
         return event["ordinal"] < continuation.history_end
     logged, started = parse_utc(event["timestamp"]), parse_utc(continuation.forked_at)
     return logged is None or started is None or logged <= started
+
+
+def _starts_before(file: CodexRollout, continuation: CodexRollout) -> bool:
+    """Whether a file of the thread `continuation` refers to can hold what it goes on from."""
+    if file.history_end is not None and continuation.history_end is not None:
+        return file.history_end < continuation.history_end
+    # Without the line number, the thread's first file comes before any resume, and resumes go by time.
+    return file.history_id is None or "" < utc_text(file.forked_at) < utc_text(continuation.forked_at)
 
 
 def _counter(event: Dict[str, Any]) -> Tuple[int, ...]:
@@ -226,20 +234,21 @@ class RolloutLineage:
                 self._files[rollout.session_id].append(rollout)
         for files in self._files.values():
             if len(files) > 1:  # a resumed session; ordered by content, so that file names never decide
-                files.sort(key=lambda file: (file.history_end, utc_text(file.forked_at),
+                files.sort(key=lambda file: (utc_text(file.forked_at), file.history_end or 0,
                                              json.dumps(file.events, sort_keys=True)))
 
     def _history(self, rollout: CodexRollout) -> List[Dict[str, Any]]:
         """The usage events of a session up to the end of one of its files, oldest first."""
         parts = [rollout.events]
+        followed = [rollout]
         while True:
-            # Each file starts where its own history ends, so this walks strictly backwards.
             earlier = [file for file in self._files.get(rollout.history_id or "", [])
-                       if file.history_end < rollout.history_end]
+                       if _starts_before(file, rollout) and not any(file is done for done in followed)]
             if not earlier:
                 return [event for part in reversed(parts) for event in part]
             parts.append([event for event in earlier[-1].events if _is_before(event, rollout)])
             rollout = earlier[-1]
+            followed.append(rollout)
 
     def replay_end(self, child: CodexRollout) -> int:
         """Return the event index after the replay, or zero when none is established."""

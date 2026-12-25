@@ -595,6 +595,23 @@ class CodexInheritedBalanceTest(CodexRolloutCase):
                 ], name="c.jsonl", id="grandchild", forked_from_id="parent")
                 self.assert_usage((), 3, "1.25K", "72.0%", 125)
 
+    def test_replay_that_spans_a_resume_whose_line_number_is_not_logged(self):
+        for base in ({"thread_id": "parent"}, {"thread_id": "parent", "end_ordinal_exclusive": None}):
+            for ordinals in ((None, None, None), (38, 41, 45)):
+                for original, resumed in (("a.jsonl", "b.jsonl"), ("b.jsonl", "a.jsonl")):
+                    with self.subTest(base=base, ordinals=ordinals, original=original):
+                        events = [token_count(BEFORE, 400, 400, 300, 40, 10), token_count(AFTER, 50, 450, 300, 45, 10),
+                                  self.after_resume(FIRST)]
+                        first, abandoned, second = [
+                            {**event, "ordinal": ordinal} for event, ordinal in zip(events, ordinals)]
+                        self.write_rollout([first, abandoned], name=original, id="parent")
+                        self.write_rollout([second], name=resumed, id="parent", history_base=base)
+                        self.write_rollout([
+                            token_count(AFTER, 400, 400, 300, 40, 10), self.after_resume(AFTER),
+                            token_count(LATER, 200, 1_200, 900, 120, 10),
+                        ], name="c.jsonl", id="grandchild", forked_from_id="parent")
+                        self.assert_usage((), 3, "1.25K", "72.0%", 125)
+
     def test_parent_resumed_twice_from_one_point_gives_the_same_result_in_any_file_order(self):
         for names in itertools.permutations(("a.jsonl", "b.jsonl", "c.jsonl")):
             with self.subTest(names=names):
