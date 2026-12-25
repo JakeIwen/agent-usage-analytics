@@ -6,7 +6,7 @@ import os
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 from usage_analytics.date_buckets import month_of, week_start
 from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, read_rollout_data, replay_end
@@ -23,10 +23,10 @@ class CodexSession:
 
     day: str  # of its first usage in the range
     first_request_input: int  # 0 when the first request was before the range
-    input: int  # includes cached input
-    cached_input: int
-    output: int
-    reasoning: int
+    input: int = 0  # includes cached input
+    cached_input: int = 0
+    output: int = 0
+    reasoning: int = 0
 
 
 @dataclass
@@ -37,54 +37,53 @@ class WeekTotal:
     output: int = 0
 
 
-def _summarize_rollout(
-    rollout: CodexRollout, skipped: int, window: DateWindow
-) -> Tuple[Optional[CodexSession], Dict[str, float]]:
-    """One rollout's own usage and daily highest limit readings, past its first `skipped` events.
+def _usage_added(total: Dict[str, int], previous: Dict[str, int], last: Dict[str, int]) -> Dict[str, int]:
+    """What one snapshot of the cumulative counters adds to the one before it."""
+    added = {key: (total.get(key) or 0) - (previous.get(key) or 0) for key in TOKEN_FIELDS}
+    if min(added.values()) >= 0:
+        return added
+    # Codex restarts its counters inside a session, and sometimes only steps them back. Either way
+    # the snapshot's own request is what is new; without that, assume a restart from zero.
+    return {key: last.get(key, total.get(key)) or 0 for key in TOKEN_FIELDS}
 
-    Counters are cumulative, so usage in the window is the last counter in it less the baseline:
-    the last counter before it, or the one inherited from a parent.
-    """
-    first_input = 0
-    began_earlier = False
-    totals: Dict[str, int] = {}
-    baseline: Dict[str, int] = {}
-    day = ""
-    limits: Dict[str, float] = {}
+
+def _own_usage(rollout: CodexRollout, skipped: int) -> Iterator[Tuple[str, Dict[str, int], int]]:
+    """(timestamp, tokens added, request input) per usage event, past the first `skipped` events."""
+    previous: Dict[str, int] = {}
     for index, event in enumerate(rollout.events):
         info = event.get("info") or {}
         total = info.get("total_token_usage")
-        if total:
-            if index < skipped:
-                baseline = total
-            elif window.starts_after(event["timestamp"]):
-                began_earlier = began_earlier or total != baseline
-                baseline = total
-            elif total != baseline and window.contains(event["timestamp"]):
-                totals = total
-                day = day or event["timestamp"][:10]
-                first_input = first_input or (info.get("last_token_usage") or {}).get("input_tokens") or 0
-                if skipped and not first_input:
-                    first_input = max(0, (total.get("input_tokens") or 0) - (baseline.get("input_tokens") or 0))
+        if not total:
+            continue
+        if index >= skipped and total != previous:
+            last = info.get("last_token_usage") or {}
+            added = _usage_added(total, previous, last)
+            if any(added.values()):
+                yield event["timestamp"], added, last.get("input_tokens") or added["input_tokens"]
+        previous = total
+
+
+def _session_in_window(rollout: CodexRollout, skipped: int, window: DateWindow) -> Optional[CodexSession]:
+    session: Optional[CodexSession] = None
+    is_first = True
+    for timestamp, added, request_input in _own_usage(rollout, skipped):
+        if window.contains(timestamp):
+            if session is None:
+                session = CodexSession(day=timestamp[:10], first_request_input=request_input if is_first else 0)
+            session.input += added["input_tokens"]
+            session.cached_input += added["cached_input_tokens"]
+            session.output += added["output_tokens"]
+            session.reasoning += added["reasoning_output_tokens"]
+        is_first = False
+    return session
+
+
+def _limit_readings(rollout: CodexRollout, skipped: int, window: DateWindow) -> Iterator[Tuple[str, float]]:
+    # Replayed events carry the parent's old readings under the fork's timestamp.
+    for event in rollout.events[skipped:]:
         used = ((event.get("rate_limits") or {}).get("primary") or {}).get("used_percent")
-        # Replayed events carry the parent's old readings under the fork's timestamp.
-        if used is not None and event["timestamp"] and index >= skipped:
-            reading_day = event["timestamp"][:10]
-            if window.contains(reading_day):
-                limits[reading_day] = max(limits.get(reading_day, 0.0), used)
-    if not totals:
-        return None, limits
-    if baseline:
-        totals = {key: max(0, (totals.get(key) or 0) - (baseline.get(key) or 0)) for key in TOKEN_FIELDS}
-    session = CodexSession(
-        day=day,
-        first_request_input=0 if began_earlier else first_input,
-        input=totals.get("input_tokens") or 0,
-        cached_input=totals.get("cached_input_tokens") or 0,
-        output=totals.get("output_tokens") or 0,
-        reasoning=totals.get("reasoning_output_tokens") or 0,
-    )
-    return session, limits
+        if used is not None and event["timestamp"] and window.contains(event["timestamp"]):
+            yield event["timestamp"][:10], used
 
 
 def read_sessions(sessions_root: str, window: DateWindow) -> Tuple[List[CodexSession], Dict[str, float]]:
@@ -95,10 +94,10 @@ def read_sessions(sessions_root: str, window: DateWindow) -> Tuple[List[CodexSes
     by_id = {rollout.session_id: rollout for rollout in rollouts if rollout.session_id}
     for rollout in rollouts:
         skipped = replay_end(rollout, by_id.get(rollout.parent_id))
-        session, readings = _summarize_rollout(rollout, skipped, window)
+        session = _session_in_window(rollout, skipped, window)
         if session is not None:
             sessions.append(session)
-        for day, used in readings.items():
+        for day, used in _limit_readings(rollout, skipped, window):
             limits[day] = max(limits.get(day, 0.0), used)
     return sessions, limits
 

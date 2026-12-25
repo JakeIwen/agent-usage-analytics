@@ -88,14 +88,16 @@ and follow the same request de-duplication rule.
   Code. The `rtk` report shows a second figure with both sides capped at the
   30,000-character Bash output limit.
 - Codex `token_count` events are cumulative per rollout, and `input_tokens`
-  there already includes cached input. The Codex report detects forks from the
+  there already includes cached input. The counters can drop mid-session, so usage
+  is the sum of the increases between snapshots, each dated by its own event; at
+  a drop, the snapshot's `last_token_usage` is what it adds. Never subtract one
+  counter from another across a session. The Codex report detects forks from the
   first `session_meta.payload.forked_from_id` or
   `session_meta.payload.source.subagent.thread_spawn.parent_thread_id`, matching
   parents by `session_meta.payload.id`. Self-references are ignored. It skips
   leading per-request usage matching the parent's raw stream only up to the
   child's metadata timestamp, then subtracts the cumulative counters at the end
-  of that replay. With `--since`, the last counter before the range is subtracted
-  the same way. The child's date and first-request size come from its own
+  of that replay. The child's date and first-request size come from its own
   usage. Replayed events are stamped with the fork time but carry the parent's
   older weekly-limit readings, so their readings are skipped too. Missing or unanchored parents
   use ccusage's dense rewritten-burst heuristic: at least two opening usage

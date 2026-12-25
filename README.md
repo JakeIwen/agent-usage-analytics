@@ -61,6 +61,10 @@ first request that included them. Within a range:
 A resumed or forked session's transcript opens with a copy of earlier lines.
 Copied requests, content, loads and hook runs are counted once.
 
+Codex's cumulative counters sometimes drop inside a session, usually because
+they restart from zero. The `codex` report adds up what each request added on
+both sides of a drop, so a session's total can exceed its final counter.
+
 Totals describe the recorded counters, subject to the two traps below; they are
 not independently verified usage or billing totals. Anything attributed to one
 piece of content is an estimate, because transcripts record characters per

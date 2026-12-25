@@ -354,3 +354,34 @@ class CodexCountingTest(CountedEventsCase):
         self.assertIn("Input: 300,", self.report("codex", *RANGE))
         # The parent's own 1,000 and the 200 the child added that day.
         self.assertIn("Input: 1.20K,", self.report("codex", "--until", "2026-09-30"))
+
+    def assert_usage(self, options, sessions, total, cached, output) -> None:
+        text = self.report("codex", *options)
+        self.assertIn(f"Sessions with usage: {sessions}\nInput: {total}, from cache: {cached}\nOutput: {output},", text)
+
+    def test_usage_on_both_sides_of_a_counter_reset_is_counted(self):
+        self.write_rollout([
+            token_count(FIRST, 600, 600, 300, 60, 10), token_count(FIRST, 200, 800, 400, 80, 10),
+            token_count(FIRST, 100, 100, 50, 10, 10), token_count(FIRST, 100, 100, 50, 10, 10),
+            token_count(LAST, 50, 150, 75, 15, 10),
+        ])
+        self.assert_usage((), 1, 950, "50.0%", 95)
+        self.assert_usage(("--until", "2026-10-01"), 1, 900, "50.0%", 90)
+        self.assert_usage(("--since", "2026-10-02"), 1, 50, "50.0%", 5)
+
+    def test_reset_on_the_first_day_of_the_range_does_not_subtract_the_old_counter(self):
+        self.write_rollout([
+            token_count(BEFORE, 900, 900, 810, 90, 10),
+            token_count(FIRST, 100, 100, 50, 10, 10), token_count(FIRST, 850, 950, 60, 95, 10),
+        ])
+        self.assert_usage(RANGE, 1, 950, "6.3%", 95)
+        self.assert_usage((), 1, "1.85K", "47.0%", 185)
+
+    def test_counter_that_drops_without_restarting_adds_only_its_last_request(self):
+        dropped = token_count(FIRST, 10, 700, 600, 70, 10)
+        dropped["payload"]["info"]["last_token_usage"].update(
+            cached_input_tokens=5, output_tokens=2, reasoning_output_tokens=1)
+        self.write_rollout([token_count(BEFORE, 900, 900, 810, 90, 10), dropped,
+                            token_count(FIRST, 100, 800, 650, 80, 10)])
+        self.assert_usage((), 1, "1.01K", "85.6%", 102)
+        self.assert_usage(RANGE, 1, 110, "50.0%", 12)
