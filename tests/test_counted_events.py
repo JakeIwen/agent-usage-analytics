@@ -104,6 +104,24 @@ class StopHookCountingTest(CountedEventsCase):
         text = self.report("stop-hooks", *RANGE)
         self.assertIn("Blocked stops: 1, causing 1 extra requests and 40 input tokens", text)
         self.assertEqual(self.row(text, "2026-10-02T23:59"), ["proj", "222", "1", "40", "3"])
+        self.assertNotIn("111", text)
+        self.assertNotIn("333", text)
+
+    def test_requests_after_midnight_are_charged_to_a_block_from_the_day_before(self):
+        self.write("proj/s1.jsonl", [
+            prompt("go"), assistant("r1", timestamp=BEFORE),
+            self.block(111), assistant("r2", timestamp=BEFORE, context=(10, 0, 0)),
+            assistant("r3", timestamp=FIRST, context=(30, 0, 0)),
+        ])
+        carried = "Of those, 1 extra requests and 30 input tokens follow 1 stops blocked before this range"
+        for options, blocks, extra, charged in (((), 1, 2, 40), (("--until", "2026-09-30"), 1, 1, 10),
+                                                (("--since", "2026-10-01"), 0, 1, 30)):
+            with self.subTest(options=options):
+                text = self.report("stop-hooks", *options)
+                self.assertIn(f"Blocked stops: {blocks}, causing {extra} extra requests and {charged} input tokens",
+                              text)
+                self.assertEqual(self.row(text, "2026-09-30T23:59"), ["proj", "111", str(extra), str(charged), "0"])
+                self.assertEqual(carried in text, blocks == 0)
 
     def test_block_copied_by_a_fork_is_listed_once_with_the_requests_of_every_copy(self):
         shared = [prompt("go"), assistant("r1"), self.block(111), assistant("r2", context=(10, 0, 0))]

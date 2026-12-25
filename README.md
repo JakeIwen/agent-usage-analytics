@@ -50,8 +50,9 @@ first request that included them. Within a range:
   requests in the range included each token on average, whenever it was added.
 - An instruction file loaded in the range is a repeat if the same transcript had
   already loaded it, even before the range.
-- A blocked stop is dated by the request that carried its feedback, and its
-  extra requests are those inside the range.
+- A blocked stop is dated by the request that carried its feedback, and each
+  extra request by its own timestamp. A stop blocked before the range is listed,
+  but not counted, if it caused requests inside it.
 - Codex usage in a session that crosses the range is the part inside it. The
   weekly table puts all of that part in the week it starts in. Median
   first-request sizes use only sessions whose first request is in the range.

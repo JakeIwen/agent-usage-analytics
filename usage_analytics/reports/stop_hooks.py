@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from collections import Counter
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Set, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 from usage_analytics.data_paths import project_label
 from usage_analytics.date_buckets import NO_DATE, utc_text
@@ -19,6 +19,7 @@ class StopHookBlock:
     timestamp: str
     project: str
     feedback_chars: int
+    counted: bool = False  # False for a block before the date range whose extra requests reach into it
     extra_requests: int = 0
     input_side: int = 0
     output: int = 0
@@ -46,33 +47,46 @@ def _starts_new_prompt(turn) -> bool:
 def stop_hook_blocks(sessions: Sequence[Session]) -> List[StopHookBlock]:
     """Each time a hook refused the stop, with the counted requests made before the user's next prompt.
 
-    A block belongs to the request that carried its feedback. Copies of that request in resumed and
-    forked sessions are one block, charged with the requests that followed in every copy.
+    A block belongs to the request that carried its feedback, and each extra request to its own day,
+    so a block from before the range is included if it caused requests inside it. Copies of a block in
+    resumed and forked sessions are one block, charged with the requests that followed in every copy.
     """
     blocks: Dict[Tuple[str, int], StopHookBlock] = {}
-    counted: Set[Tuple[str, int]] = set()
     for session in sessions:
         turns = session.turns
         for index, turn in enumerate(turns):
             for position, item in enumerate(turn.added):
                 if not _is_block(item):
                     continue
-                key = (turn.request_id, position)
-                if turn.counted:
-                    counted.add(key)
                 end = index + 1
                 while end < len(turns) and not _starts_new_prompt(turns[end]):
                     end += 1
                 followers = [later for later in turns[index:end] if later.counted]
-                block = blocks.setdefault(key, StopHookBlock(
-                    timestamp=turn.timestamp,
-                    project=project_label(session.transcript.project),
-                    feedback_chars=item.chars,
-                ))
+                block = blocks.setdefault((turn.request_id, position), StopHookBlock("", "", 0))
+                if not turn.is_copy:
+                    block.timestamp = turn.timestamp
+                    block.project = project_label(session.transcript.project)
+                    block.feedback_chars = item.chars
+                    block.counted = turn.counted
                 block.extra_requests += len(followers)
                 block.input_side += sum(later.usage.context for later in followers)
                 block.output += sum(later.usage.output for later in followers)
-    return [block for key, block in blocks.items() if key in counted]
+    return [block for block in blocks.values() if block.counted or block.extra_requests]
+
+
+def _summary(blocks: Sequence[StopHookBlock]) -> str:
+    earlier = [block for block in blocks if not block.counted]
+    lines = [
+        f"Blocked stops: {len(blocks) - len(earlier)}, causing {sum(block.extra_requests for block in blocks)} "
+        f"extra requests and {tokens(sum(block.input_side for block in blocks))} input tokens"
+    ]
+    if earlier:
+        lines.append(
+            f"Of those, {sum(block.extra_requests for block in earlier)} extra requests and "
+            f"{tokens(sum(block.input_side for block in earlier))} input tokens follow {len(earlier)} stops "
+            "blocked before this range"
+        )
+    return "\n".join(lines)
 
 
 def render(context: ReportContext) -> str:
@@ -89,7 +103,6 @@ def render(context: ReportContext) -> str:
         f"Stops with hooks: {runs['stops']}",
         table(["hook script", "runs"], run_rows),
         "",
-        f"Blocked stops: {len(blocks)}, causing {sum(block.extra_requests for block in blocks)} extra requests "
-        f"and {tokens(sum(block.input_side for block in blocks))} input tokens",
+        _summary(blocks),
         table(["blocked at", "project", "feedback chars", "extra requests", "input", "output"], block_rows),
     )
