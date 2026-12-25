@@ -95,11 +95,12 @@ behavior, tracked in [openai/codex
 #35463](https://github.com/openai/codex/issues/35463); ccusage handles replayed
 subagent history in [PR #1218](https://github.com/ccusage/ccusage/pull/1218) and
 `forked_from_id` sessions in [PR #1369](https://github.com/ccusage/ccusage/pull/1369).
-The `codex` report detects those parent relationships, skips the child's
-matching leading usage history up to the fork, and subtracts its inherited
-counters. The replay can leave out some of the parent's requests; an event after
-such a gap is still replayed if its cumulative total is the parent's too. If the parent is missing or cannot anchor the prefix, it uses ccusage's
-heuristic for a dense opening burst of rewritten timestamps.
+The `codex` report detects those parent relationships, skips the child's matching
+leading usage history up to the fork, and subtracts its inherited counters. The
+replay can leave out some of the parent's requests; an event after such a gap is
+still replayed if its cumulative total is the parent's too. If the parent is missing
+or cannot anchor the prefix, it uses ccusage's heuristic for a dense opening burst of
+rewritten timestamps.
 
 A fork can also carry the parent's running total without replaying anything, and
 so can a session resumed in a new file; Codex then names the earlier history in

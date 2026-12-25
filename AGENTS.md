@@ -52,9 +52,9 @@ and follow the same request de-duplication rule.
 - `usage_analytics/reports/`: report modules with data functions plus
   `render(context) -> str`, and their report-local support modules.
 - `usage_analytics/reports/codex_forks.py`: marker-filtered Codex rollout reader
-  (`read_rollouts`, which drops copies),
-  parent and history metadata, and `RolloutLineage`: a session's history across its
-  files, matching replay prefixes and rewritten-burst fallback.
+  (`read_rollouts`, which drops copies), parent and history metadata, and
+  `RolloutLineage`: a session's history across its files, matching replay prefixes
+  and rewritten-burst fallback.
 - `usage_analytics/cli.py`: argument parsing and the report registry.
 - `tests/transcript_fixtures.py`: builders for synthetic transcript lines and
   the `TranscriptCase` base class.
@@ -103,21 +103,21 @@ and follow the same request de-duplication rule.
 - Only an earlier call the RTK hook rewrote, or one typed as `rtk <command>`, can
   make an `rtk proxy` call a rerun. A bypass or a command RTK never touched
   cannot, though each uses up a place in the look-back.
-- Codex `token_count` events are cumulative per rollout, and `input_tokens`
-  there already includes cached input. The counters can drop mid-session, so usage
-  is the sum of the increases between snapshots, each dated by its own event; at
-  a drop, the snapshot's `last_token_usage` is what it adds. Never subtract one
-  counter from another across a session. The Codex report detects forks from the
-  first `session_meta.payload.forked_from_id` or
+- Codex `token_count` events are cumulative per rollout, and `input_tokens` there
+  already includes cached input. The counters can drop mid-session, so usage is the
+  sum of the increases between snapshots, each dated by its own event; at a drop, the
+  snapshot's `last_token_usage` is what it adds. Never subtract one counter from
+  another across a session. The Codex report detects forks from the first
+  `session_meta.payload.forked_from_id` or
   `session_meta.payload.source.subagent.thread_spawn.parent_thread_id`, matching
-  parents by `session_meta.payload.id`. Self-references are ignored. It skips
-  leading per-request usage matching the parent's raw stream only up to the
-  child's metadata timestamp, then subtracts the cumulative counters at the end
-  of that replay. A replay can leave out some of the parent's requests; after such a
-  gap the cumulative total must match as well. The child's date and first-request size come from its own
-  usage. Replayed events are stamped with the fork time but carry the parent's
-  older weekly-limit readings, so their readings are skipped too. Missing or unanchored parents
-  use ccusage's dense rewritten-burst heuristic: at least two opening usage
+  parents by `session_meta.payload.id`. Self-references are ignored. It skips leading
+  per-request usage matching the parent's raw stream only up to the child's metadata
+  timestamp, then subtracts the cumulative counters at the end of that replay. A
+  replay can leave out some of the parent's requests; after such a gap the cumulative
+  total must match as well. The child's date and first-request size come from its own
+  usage. Replayed events are stamped with the fork time but carry the parent's older
+  weekly-limit readings, so their readings are skipped too. Missing or unanchored
+  parents use ccusage's dense rewritten-burst heuristic: at least two opening usage
   events, with gaps no greater than one second, ending at the first longer pause.
 - Codex moves a rollout from `~/.codex/sessions/YYYY/MM/DD/` to the flat
   `~/.codex/archived_sessions/`, and forks and resumes cross between them, so always
@@ -128,18 +128,18 @@ and follow the same request de-duplication rule.
 - A Codex rollout can open with another rollout's cumulative total and no replay.
   `session_meta.payload.history_base` (`thread_id`, `end_ordinal_exclusive`) then
   names the history; after a resume in a new file its `thread_id` is the session's
-  own id, so one id can own several rollouts. The `ordinal` on each log line
-  counts on across those files. `RolloutLineage` joins them, cutting each file at the
+  own id, so one id can own several rollouts. The `ordinal` on each log line counts
+  on across those files. `RolloutLineage` joins them, cutting each file at the
   ordinal the next one goes on from (by time if lines have no ordinal), and matches a
   fork's replay against every file's history, keeping the longest match. The total of
-  the last replayed request is the rollout's known starting counter; the next snapshot
-  adds its increase over it, whether or not it records its last request. With no such
-  counter (no replay, or one that ends without a total), the first snapshot of a rollout
-  with a `history_base` or a parent adds only its `last_token_usage` (nothing if that
-  has no input count). This is decided from the rollout's own
-  metadata, not by finding the parent, which may be archived or deleted. With
-  neither, the opening total is the session's own: an unexplained balance is not
-  evidence of inheritance.
+  the last replayed request is the rollout's known starting counter; the next
+  snapshot adds its increase over it, whether or not it records its last request.
+  With no such counter (no replay, or one that ends without a total), the first
+  snapshot of a rollout with a `history_base` or a parent adds only its
+  `last_token_usage` (nothing if that has no input count). This is decided from the
+  rollout's own metadata, not by finding the parent, which may be archived or
+  deleted. With neither, the opening total is the session's own: an unexplained
+  balance is not evidence of inheritance.
 - Some Claude Code transcripts contain only the initial all-uncached usage
   block for models served through a gateway. Choosing the block with the most
   output fixes repeated lines when a final block exists; it cannot recover a
