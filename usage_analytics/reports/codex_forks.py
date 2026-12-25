@@ -159,8 +159,16 @@ def _is_before(event: Dict[str, Any], continuation: CodexRollout) -> bool:
     return logged is None or started is None or logged <= started
 
 
+def _counter(event: Dict[str, Any]) -> Dict[str, int]:
+    return (event.get("info") or {}).get("total_token_usage") or {}
+
+
 def _replayed(child: CodexRollout, history: List[Dict[str, Any]]) -> int:
-    """How many of the child's leading events repeat `history`, up to the time of the fork."""
+    """How many of the child's leading events repeat `history`, up to the time of the fork.
+
+    A replay can leave out some of the parent's requests. After such a gap the counter must match
+    too, since a request of the child's own can have the size of one of the parent's.
+    """
     prefix = []
     forked_at = parse_utc(child.forked_at)
     for index, signature in _requests(history):
@@ -168,11 +176,17 @@ def _replayed(child: CodexRollout, history: List[Dict[str, Any]]) -> int:
         # Parent turns after the fork cannot mask the child's own requests.
         if forked_at is not None and timestamp is not None and timestamp > forked_at:
             break
-        prefix.append(signature)
+        prefix.append((signature, _counter(history[index])))
     end = 0
-    for matched, (index, signature) in enumerate(_requests(child.events)):
-        if matched == len(prefix) or signature != prefix[matched]:
-            break
+    position = 0
+    for index, signature in _requests(child.events):
+        counter = _counter(child.events[index])
+        if position == len(prefix) or signature != prefix[position][0]:
+            later = range(position + 1, len(prefix)) if position and counter else ()
+            position = next((place for place in later if prefix[place] == (signature, counter)), -1)
+            if position < 0:
+                break
+        position += 1
         end = index + 1
     return end
 
@@ -206,7 +220,7 @@ class RolloutLineage:
         """Return the event index after the replay, or zero when none is established."""
         if not child.parent_id:
             return 0
-        # Once anchored, stop permanently at the first mismatch, even in a dense burst.
+        # Once anchored, stop at the first request the parent did not make, even in a dense burst.
         anchored = max((_replayed(child, self._history(file)) for file in self._files.get(child.parent_id, [])),
                        default=0)
         return anchored or _rewritten_burst_end(child.events)

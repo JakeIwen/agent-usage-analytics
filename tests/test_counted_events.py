@@ -638,3 +638,20 @@ class CodexInheritedBalanceTest(CodexRolloutCase):
         self.assertNotIn("2026-10  ", self.report("codex"))
         self.write_rollout(self.continuation(), **self.LINEAGES["fork that refers to its history"])
         self.assertEqual(self.row(self.report("codex"), "2026-10"), ["200"])
+
+    def write_fork_with_a_gap(self, second_total) -> None:
+        """The parent made requests of 100, 250 and 650; the fork opens with the first and one of 650."""
+        self.write_rollout([token_count(BEFORE, 100, 100, 0, 10, 10), token_count(BEFORE, 250, 350, 0, 35, 10),
+                            token_count(BEFORE, 650, 1_000, 0, 100, 10)], name="a.jsonl", id="parent")
+        self.write_rollout([token_count(FIRST, 100, 100, 0, 10, 10),
+                            token_count(FIRST, 650, second_total, 0, second_total // 10, 10),
+                            token_count(LAST, 200, second_total + 200, 0, second_total // 10 + 20, 10)],
+                           name="b.jsonl", id="child", forked_from_id="parent")
+
+    def test_replay_that_leaves_out_a_parent_request(self):
+        self.write_fork_with_a_gap(second_total=1_000)
+        self.assert_usage((), 2, "1.20K", "0.0%", 120)
+
+    def test_own_request_the_size_of_a_later_parent_request_ends_the_replay(self):
+        self.write_fork_with_a_gap(second_total=750)
+        self.assert_usage((), 2, "1.85K", "0.0%", 185)
