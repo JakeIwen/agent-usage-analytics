@@ -82,7 +82,7 @@ class EventDateTest(TranscriptCase):
         self.assertIn("Stops with hooks: 1\n", self.report("stop-hooks", "--since", "2026-10-02"))
 
     def test_undated_events_count_only_without_a_range(self):
-        for timestamp in ("", "not a time"):
+        for timestamp in ("", "not a time", 1_790_000_000, ["2026-10-01"]):
             with self.subTest(timestamp=timestamp):
                 self.write("proj/s1.jsonl", [
                     prompt("go"), assistant("r1", timestamp=timestamp, context=(0, 50_000, 0)),
@@ -100,7 +100,7 @@ class EventDateTest(TranscriptCase):
 
     def test_codex_usage_is_dated_in_utc_and_undated_usage_counts_only_without_a_range(self):
         for timestamp, options, sessions in (
-            ("", (), 1), ("", ("--since", DAY), 0), ("", ("--until", DAY), 0),
+            ("", (), 1), (1_790_000_000, (), 1), (1_790_000_000, ON_DAY, 0), ("", ("--since", DAY), 0), ("", ("--until", DAY), 0),
             ("2026-10-02T01:30:00+02:00", ON_DAY, 1), ("2026-10-01T23:30:00-05:00", ON_DAY, 0),
         ):
             with self.subTest(timestamp=timestamp, options=options):

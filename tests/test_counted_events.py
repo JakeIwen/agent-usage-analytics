@@ -422,6 +422,15 @@ class CodexCountingTest(CountedEventsCase):
         text = self.report("codex", *options)
         self.assertIn(f"Sessions with usage: {sessions}\nInput: {total}, from cache: {cached}\nOutput: {output},", text)
 
+    def test_drop_with_an_incomplete_last_request_never_mixes_in_cumulative_fields(self):
+        for last, total, cached, output in (({"input_tokens": 10}, 910, "89.0%", 90),
+                                            ({"cached_input_tokens": 5, "reasoning_output_tokens": 3}, 900, "90.0%", 90)):
+            with self.subTest(last=last):
+                dropped = token_count(FIRST, 10, 700, 600, 70, 10)
+                dropped["payload"]["info"]["last_token_usage"] = last
+                self.write_rollout([token_count(BEFORE, 900, 900, 810, 90, 10), dropped])
+                self.assert_usage((), 1, total, cached, output)
+
     def test_usage_on_both_sides_of_a_counter_reset_is_counted(self):
         self.write_rollout([
             token_count(FIRST, 600, 600, 300, 60, 10), token_count(FIRST, 200, 800, 400, 80, 10),

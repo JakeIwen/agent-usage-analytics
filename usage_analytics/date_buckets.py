@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime
 import re
-from typing import Optional
+from typing import Any, Optional
 
 NO_DATE = "(no date)"
 # datetime.fromisoformat on Python 3.9 rejects "Z", offsets without a colon and most fraction lengths.
@@ -12,9 +12,9 @@ _TIMESTAMP = re.compile(
 )
 
 
-def parse_utc(timestamp: str) -> Optional[datetime.datetime]:
+def parse_utc(timestamp: Any) -> Optional[datetime.datetime]:
     """An ISO timestamp in UTC, or None if it is missing or unreadable. No offset means UTC."""
-    match = _TIMESTAMP.match(timestamp or "")
+    match = _TIMESTAMP.match(timestamp) if isinstance(timestamp, str) else None  # logs are untyped JSON
     if match is None:
         return None
     day, time, fraction, hours, minutes = match.groups()

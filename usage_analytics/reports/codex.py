@@ -42,9 +42,15 @@ def _usage_added(total: Dict[str, int], previous: Dict[str, int], last: Dict[str
     added = {key: (total.get(key) or 0) - (previous.get(key) or 0) for key in TOKEN_FIELDS}
     if min(added.values()) >= 0:
         return added
-    # Codex restarts its counters inside a session, and sometimes only steps them back. Either way
-    # the snapshot's own request is what is new; without that, assume a restart from zero.
-    return {key: last.get(key, total.get(key)) or 0 for key in TOKEN_FIELDS}
+    # Codex restarts its counters inside a session, and sometimes only steps them back. After a
+    # restart the snapshot is its own first request; otherwise only that request's usage is new.
+    restarted = all(last[key] == total.get(key) for key in TOKEN_FIELDS if key in last)
+    source = total if restarted else last
+    added = {key: source.get(key) or 0 for key in TOKEN_FIELDS}
+    # A log line can leave fields out; a part never exceeds its whole.
+    added["cached_input_tokens"] = min(added["cached_input_tokens"], added["input_tokens"])
+    added["reasoning_output_tokens"] = min(added["reasoning_output_tokens"], added["output_tokens"])
+    return added
 
 
 def _own_usage(rollout: CodexRollout, skipped: int) -> Iterator[Tuple[str, Dict[str, int], int]]:
