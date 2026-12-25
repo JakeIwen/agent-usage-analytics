@@ -240,6 +240,27 @@ class InstructionLoadCountingTest(CountedEventsCase):
                               self.report("instructions", "--since", day, "--until", day))
         self.assertIn("later copies: 800\n", self.report("instructions"))
 
+    def test_relative_path_means_the_same_file_in_every_range(self):
+        shell = assistant("s1", timestamp=BEFORE, tools=[tool_use("s1", "Bash", command="cat AGENTS.md")])
+        self.write("proj/s1.jsonl", [
+            *self.read_file(1, BEFORE, 1_000), shell, tool_result("s1", "i" * 500), assistant("s2", timestamp=BEFORE),
+            *self.read_file(2, FIRST, 100, path="/other/AGENTS.md"),
+            *self.read_file(3, FIRST, 100, path="/other/AGENTS.md"),
+            *self.read_file(4, FIRST, 100, path="/other/AGENTS.md"),
+        ])
+        for options, chars in ((("--until", "2026-09-30"), 500), (("--since", "2026-10-01"), 200), ((), 700)):
+            with self.subTest(options=options):
+                self.assertIn(f"later copies: {chars}\n", self.report("instructions", *options))
+
+    def test_file_first_read_by_a_relative_path_is_the_next_one_loaded(self):
+        self.write("proj/s1.jsonl", [
+            prompt("go"), assistant("s1", timestamp=BEFORE, tools=[tool_use("s1", "Bash", command="cat AGENTS.md")]),
+            tool_result("s1", "i" * 500), assistant("s2", timestamp=BEFORE), *self.read_file(1, FIRST, 300),
+        ])
+        for options, chars in ((("--until", "2026-09-30"), 0), (("--since", "2026-10-01"), 300), ((), 300)):
+            with self.subTest(options=options):
+                self.assertIn(f"later copies: {chars}\n", self.report("instructions", *options))
+
     def test_resumed_copy_counts_only_when_it_loads_again(self):
         original = self.read_file(1, FIRST, 700)
         self.write_resumed(original, [prompt("more"), assistant("r9")])

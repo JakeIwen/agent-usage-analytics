@@ -4,7 +4,7 @@ from __future__ import annotations
 import glob
 import os
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Sequence, Tuple
 
@@ -103,13 +103,26 @@ def _loads(item: ContextItem) -> List[InstructionLoad]:
 
 
 def _copies_by_file(loads: Sequence[InstructionLoad]) -> List[List[InstructionLoad]]:
-    """Group loads of the same file. A relative shell path is assumed to be the file already loaded."""
-    absolute = Counter(_WORKTREE_SEGMENT.sub("", load.path) for load in loads if os.path.isabs(load.path))
-    assumed = max(absolute, key=lambda path: absolute[path]) if absolute else loads[0].path
-    groups: Dict[str, List[InstructionLoad]] = defaultdict(list)
+    """Group loads of the same file.
+
+    A relative shell path is assumed to be the file loaded most often so far or, before any, the next
+    one loaded. Only earlier loads decide, so a load means the same file whatever the date range.
+    """
+    groups: Dict[str, List[InstructionLoad]] = {}
+    times_loaded: Counter = Counter()
+    unresolved: List[InstructionLoad] = []
     for load in loads:
-        groups[_WORKTREE_SEGMENT.sub("", load.path) if os.path.isabs(load.path) else assumed].append(load)
-    return list(groups.values())
+        if os.path.isabs(load.path):
+            path = _WORKTREE_SEGMENT.sub("", load.path)
+            if not groups:
+                groups[path] = unresolved
+            groups.setdefault(path, []).append(load)
+            times_loaded[path] += 1
+        elif groups:
+            groups[max(times_loaded, key=lambda path: times_loaded[path])].append(load)
+        else:
+            unresolved.append(load)
+    return list(groups.values()) or [unresolved]
 
 
 def _loads_up_to_last_counted(session: Session) -> List[InstructionLoad]:
