@@ -97,6 +97,9 @@ and follow the same request de-duplication rule.
   command was piped through `head` or would have been truncated by Claude
   Code. The `rtk` report shows a second figure with both sides capped at the
   30,000-character Bash output limit.
+- Only an earlier call the RTK hook rewrote, or one typed as `rtk <command>`, can
+  make an `rtk proxy` call a rerun. A bypass or a command RTK never touched
+  cannot, though each uses up a place in the look-back.
 - Codex `token_count` events are cumulative per rollout, and `input_tokens`
   there already includes cached input. The counters can drop mid-session, so usage
   is the sum of the increases between snapshots, each dated by its own event; at

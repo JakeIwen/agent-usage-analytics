@@ -68,6 +68,11 @@ Codex's cumulative counters sometimes drop inside a session, usually because
 they restart from zero. The `codex` report adds up what each request added on
 both sides of a drop, so a session's total can exceed its final counter.
 
+The `rtk` report calls an `rtk proxy` command a rerun when one of the session's
+previous six Bash calls ran the same command through the filter: one the RTK hook
+rewrote, or one typed as `rtk <command>`. An earlier `rtk proxy` call takes up a
+place in those six but cannot make a later one a rerun.
+
 Totals describe the recorded counters, subject to the two traps below; they are
 not independently verified usage or billing totals. Anything attributed to one
 piece of content is an estimate, because transcripts record characters per
