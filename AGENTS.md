@@ -122,9 +122,12 @@ and follow the same request de-duplication rule.
   own id, so one id can own several rollouts. The `ordinal` on each log line
   counts on across those files. `RolloutLineage` joins them, cutting each file at the
   ordinal the next one goes on from (by time if lines have no ordinal), and matches a
-  fork's replay against every file's history, keeping the longest match. For a rollout with a `history_base`
-  or a parent, the first snapshot past any replay adds only its `last_token_usage`
-  (nothing if that has no input count). This is decided from the rollout's own
+  fork's replay against every file's history, keeping the longest match. The total of
+  the last replayed request is the rollout's known starting counter; the next snapshot
+  adds its increase over it, whether or not it records its last request. With no such
+  counter (no replay, or one that ends without a total), the first snapshot of a rollout
+  with a `history_base` or a parent adds only its `last_token_usage` (nothing if that
+  has no input count). This is decided from the rollout's own
   metadata, not by finding the parent, which may be archived or deleted. With
   neither, the opening total is the session's own: an unexplained balance is not
   evidence of inheritance.

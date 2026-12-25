@@ -95,10 +95,12 @@ heuristic for a dense opening burst of rewritten timestamps.
 
 A fork can also carry the parent's running total without replaying anything, and
 so can a session resumed in a new file; Codex then names the earlier history in
-`session_meta.history_base`. When a session names a parent or such a history, its
-first counted usage event adds only that event's own `last_token_usage`, and later
-events add their increases. The rest of the opening total belongs to the earlier
-session and is counted there, or not at all if that session's log is gone. If the
+`session_meta.history_base`. After a replay the starting counter is known, namely the
+total of the last replayed request, and every later event adds its increase. When a
+session names a parent or a history but no replay gives that counter, its first
+usage event adds only its own `last_token_usage`, and later events add their
+increases. The rest of the opening total belongs to the earlier
+session and is counted there, or not at all if that session's log is gone. If such a
 first event has no `last_token_usage` input, it adds nothing, because its own share
 cannot be told from the inherited one. A session that names no earlier history
 keeps its whole opening total. One overcount remains possible: a single

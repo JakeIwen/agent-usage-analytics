@@ -608,3 +608,25 @@ class CodexInheritedBalanceTest(CodexRolloutCase):
                     token_count("2026-10-03T00:00:09Z", 200, 1_200, 900, 120, 10),
                 ], name="d.jsonl", started=AFTER, id="grandchild", forked_from_id="parent")
                 self.assert_usage((), 4, "1.28K", "70.3%", 128)
+
+    def write_replaying_fork(self, own_last, replayed_total=True) -> None:
+        """Replays the parent's 1,000, then has a counter 500 higher at its own first event."""
+        self.write_parent()
+        replay = [token_count(FIRST, 400, 400, 300, 40, 10), token_count(FIRST, 600, 1_000, 800, 100, 10)]
+        if not replayed_total:
+            del replay[-1]["payload"]["info"]["total_token_usage"]
+        own = token_count(LAST, 200, 1_500, 1_000, 150, 10)
+        own["payload"]["info"]["last_token_usage"] = own_last
+        self.write_rollout([*replay, own], name="b.jsonl", **self.LINEAGES["fork that refers to its history"])
+
+    def test_counter_at_the_end_of_a_replay_is_the_starting_point(self):
+        for own_last in ({"input_tokens": 200, "cached_input_tokens": 100, "output_tokens": 20}, {}, None):
+            with self.subTest(own_last=own_last):
+                self.write_replaying_fork(own_last)
+                self.assert_usage((), 2, "1.50K", "66.7%", 150)
+
+    def test_replay_that_ends_without_a_counter_leaves_the_starting_point_unknown(self):
+        self.write_replaying_fork({"input_tokens": 200, "cached_input_tokens": 100, "output_tokens": 20}, False)
+        self.assert_usage((), 2, "1.20K", "75.0%", 120)
+        self.write_replaying_fork(None, False)
+        self.assert_usage((), 1, "1.00K", "80.0%", 100)

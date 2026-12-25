@@ -69,20 +69,24 @@ def _opening_usage(total: Dict[str, int], last: Dict[str, int]) -> Dict[str, int
 
 def _own_usage(rollout: CodexRollout, skipped: int) -> Iterator[Tuple[str, Dict[str, int], int]]:
     """(timestamp, tokens added, request input) per usage event, past the first `skipped` events."""
-    previous: Dict[str, int] = {}
+    previous: Dict[str, int] = {}  # empty while the counter's starting point is unknown
     for index, event in enumerate(rollout.events):
         info = event.get("info") or {}
-        total = info.get("total_token_usage")
-        if not total:
+        total = info.get("total_token_usage") or {}
+        last = info.get("last_token_usage") or {}
+        if index < skipped:
+            # A replay ends at the counter this rollout starts from, if its last request recorded one.
+            if total or last:
+                previous = total
             continue
-        if index >= skipped and total != previous:
-            last = info.get("last_token_usage") or {}
-            if rollout.continues_history and not previous:
-                added = _opening_usage(total, last)
-            else:
-                added = _usage_added(total, previous, last)
-            if any(added.values()):
-                yield event["timestamp"], added, last.get("input_tokens") or added["input_tokens"]
+        if not total or total == previous:
+            continue
+        if rollout.continues_history and not previous:
+            added = _opening_usage(total, last)
+        else:
+            added = _usage_added(total, previous, last)
+        if any(added.values()):
+            yield event["timestamp"], added, last.get("input_tokens") or added["input_tokens"]
         previous = total
 
 
