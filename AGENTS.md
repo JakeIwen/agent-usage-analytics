@@ -16,7 +16,8 @@ and follow the same request de-duplication rule.
 - `--since YYYY-MM-DD` / `--until YYYY-MM-DD`: limit to a UTC date range, both
   days included.
 - `--claude-projects`, `--codex-sessions`, `--rtk-history-db`, `--repos-root`:
-  point at other copies of the logs.
+  point at other copies of the logs. `--codex-sessions` replaces both Codex
+  directories and can be repeated.
 - `python3 -m unittest`: run the tests.
 
 ## Contracts
@@ -50,7 +51,8 @@ and follow the same request de-duplication rule.
   loaded sessions every report receives.
 - `usage_analytics/reports/`: report modules with data functions plus
   `render(context) -> str`, and their report-local support modules.
-- `usage_analytics/reports/codex_forks.py`: marker-filtered Codex rollout reader,
+- `usage_analytics/reports/codex_forks.py`: marker-filtered Codex rollout reader
+  (`read_rollouts`, which drops copies),
   parent and history metadata, and `RolloutLineage`: a session's history across its
   files, matching replay prefixes and rewritten-burst fallback.
 - `usage_analytics/cli.py`: argument parsing and the report registry.
@@ -116,6 +118,12 @@ and follow the same request de-duplication rule.
   older weekly-limit readings, so their readings are skipped too. Missing or unanchored parents
   use ccusage's dense rewritten-burst heuristic: at least two opening usage
   events, with gaps no greater than one second, ending at the first longer pause.
+- Codex moves a rollout from `~/.codex/sessions/YYYY/MM/DD/` to the flat
+  `~/.codex/archived_sessions/`, and forks and resumes cross between them, so always
+  read both (`data_paths.CODEX_SESSION_DIRS`) through `read_rollouts`. It drops a
+  rollout whose usage events all open another file of the same session id. Neither the
+  path nor the id alone decides: one id can own several files that are not copies.
+  Rollouts without an id are never taken for copies.
 - A Codex rollout can open with another rollout's cumulative total and no replay.
   `session_meta.payload.history_base` (`thread_id`, `end_ordinal_exclusive`) then
   names the history; after a resume in a new file its `thread_id` is the session's

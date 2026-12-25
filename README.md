@@ -4,7 +4,7 @@ Reports on where coding-agent tokens go on this machine, built from logs the
 tools already keep:
 
 - Claude Code transcripts in `~/.claude/projects`
-- Codex rollouts in `~/.codex/sessions`
+- Codex rollouts in `~/.codex/sessions` and `~/.codex/archived_sessions`
 - RTK's command history in `~/Library/Application Support/rtk/history.db`
 
 Everything is read-only and uses only the Python standard library, Python 3.9+.
@@ -64,6 +64,12 @@ A resumed or forked session's transcript opens with a copy of earlier lines.
 Copied requests, content, loads and hook runs are counted once, in the original
 session. Anything logged without a readable timestamp counts only when no range
 is given, and shows as "(no date)".
+
+Codex rollouts are read from the active and the archived directory together, so
+archiving a session changes no figure. A rollout found twice, in either or both, is
+counted once: it is a copy if another file of the same session id holds all its usage
+events with the same timestamps and counters. `--codex-sessions DIR` reads `DIR`
+instead of both; repeat it to read several.
 
 Codex's cumulative counters sometimes drop inside a session, usually because
 they restart from zero. The `codex` report adds up what each request added on

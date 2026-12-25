@@ -35,7 +35,7 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-05T10:05:00Z", 30_000, 50_000, 45_000, 300, 55.0),
         ])
         self.write_rollout("rollout-b.jsonl", [token_count("2026-10-07T09:00:00Z", 24_000, 24_000, 12_000, 50, 70.0)])
-        sessions, limits = read_sessions(self.root, DateWindow())
+        sessions, limits = read_sessions([self.root], DateWindow())
         first = sessions[0]
         self.assertEqual((first.first_request_input, first.input, first.cached_input, first.output),
                          (20_000, 50_000, 45_000, 300))
@@ -43,11 +43,11 @@ class CodexReportTest(TranscriptCase):
         week = weekly_totals(sessions)["2026-10-05"]
         self.assertEqual((week.sessions, week.input, week.cached_input), (2, 74_000, 57_000))
         self.assertEqual(first_request_medians(sessions), {"2026-10": 22_000})
-        self.assertIn("Sessions with usage: 2", report_codex.render(ReportContext(codex_sessions=self.root)))
+        self.assertIn("Sessions with usage: 2", report_codex.render(ReportContext(codex_sessions=[self.root])))
 
     def test_date_window_drops_sessions_and_limit_readings_outside_it(self):
         self.write_rollout("rollout-a.jsonl", [token_count("2026-10-05T10:00:00Z", 1, 1, 0, 1, 40.0)])
-        sessions, limits = read_sessions(self.root, DateWindow(since="2026-10-06"))
+        sessions, limits = read_sessions([self.root], DateWindow(since="2026-10-06"))
         self.assertEqual((sessions, limits), ([], {}))
 
     def test_fork_relationships_subtract_only_replayed_cumulative_usage(self):
@@ -65,13 +65,13 @@ class CodexReportTest(TranscriptCase):
                     token_count("2026-10-05T10:01:00Z", 1000, 1000, 800, 100, 40),
                     token_count("2026-10-05T10:03:00Z", 200, 1200, 900, 120, 60),
                 ], {"id": "child", **relationship}, "2026-10-05T10:01:00Z")
-                sessions, limits = read_sessions(self.root, DateWindow())
+                sessions, limits = read_sessions([self.root], DateWindow())
                 self.assertEqual(sum(session.input for session in sessions), 1700)
                 child = sessions[0]
                 self.assertEqual((child.input, child.cached_input, child.output, child.reasoning,
                                   child.first_request_input), (200, 100, 20, 10, 200))
                 self.assertEqual(limits, {"2026-10-05": 60})
-                report = report_codex.render(ReportContext(codex_sessions=self.root))
+                report = report_codex.render(ReportContext(codex_sessions=[self.root]))
                 self.assertIn("Input: 1.70K", report)
 
     def test_parent_usage_after_fork_cannot_mask_identical_child_usage(self):
@@ -83,7 +83,7 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-05T10:01:00Z", 1000, 1000, 0, 100, 40),
             token_count("2026-10-05T10:03:00Z", 500, 1500, 0, 150, 60),
         ], {"id": "child", "forked_from_id": "parent"}, "2026-10-05T10:01:00Z")
-        sessions, _ = read_sessions(self.root, DateWindow())
+        sessions, _ = read_sessions([self.root], DateWindow())
         self.assertEqual([session.input for session in sessions], [500, 1500])
         self.assertEqual(sessions[0].first_request_input, 500)
 
@@ -94,7 +94,7 @@ class CodexReportTest(TranscriptCase):
             replay,
             token_count("2026-10-06T10:00:00Z", 200, 1200, 0, 120, 60),
         ], {"id": "child", "forked_from_id": "parent"}, "2026-10-05T11:00:00Z")
-        sessions, limits = read_sessions(self.root, DateWindow(since="2026-10-06", until="2026-10-06"))
+        sessions, limits = read_sessions([self.root], DateWindow(since="2026-10-06", until="2026-10-06"))
         self.assertEqual([(s.day, s.input, s.first_request_input) for s in sessions],
                          [("2026-10-06", 200, 200)])
         self.assertEqual(limits, {"2026-10-06": 60})
@@ -108,7 +108,7 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-05T10:00:01.200Z", 600, 1000, 800, 100, 80),
             token_count("2026-10-05T10:00:10Z", 200, 1200, 900, 120, 60),
         ], {"id": "child", "forked_from_id": "missing"}, "2026-10-05T10:00:00.899Z")
-        sessions, limits = read_sessions(self.root, DateWindow())
+        sessions, limits = read_sessions([self.root], DateWindow())
         self.assertEqual([(s.input, s.first_request_input, s.output) for s in sessions], [(200, 200, 20)])
         self.assertEqual(limits, {"2026-10-05": 60})
 
@@ -117,7 +117,7 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-05T10:00:00Z", 1000, 1000, 0, 100, 40),
             token_count("2026-10-05T10:00:10Z", 200, 1200, 0, 120, 60),
         ], {"id": "child", "forked_from_id": "missing"})
-        sessions, _ = read_sessions(self.root, DateWindow())
+        sessions, _ = read_sessions([self.root], DateWindow())
         self.assertEqual([(s.input, s.first_request_input) for s in sessions], [(1200, 1000)])
 
     def test_self_reference_does_not_remove_dense_usage(self):
@@ -125,7 +125,7 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-05T10:00:00.100Z", 1000, 1000, 0, 100, 40),
             token_count("2026-10-05T10:00:00.200Z", 200, 1200, 0, 120, 60),
         ], {"id": "self", "forked_from_id": "self"})
-        sessions, _ = read_sessions(self.root, DateWindow())
+        sessions, _ = read_sessions([self.root], DateWindow())
         self.assertEqual(sessions[0].input, 1200)
 
     def test_non_spawn_sources_and_top_level_parent_field_are_not_fork_evidence(self):
@@ -135,7 +135,7 @@ class CodexReportTest(TranscriptCase):
                     token_count("2026-10-05T10:00:00.100Z", 1000, 1000, 0, 100, 40),
                     token_count("2026-10-05T10:00:00.200Z", 200, 1200, 0, 120, 60),
                 ], {"id": "ordinary", "source": source, "parent_thread_id": "not-a-real-fork-field"})
-                sessions, _ = read_sessions(self.root, DateWindow())
+                sessions, _ = read_sessions([self.root], DateWindow())
                 self.assertEqual((sessions[0].input, sessions[0].first_request_input), (1200, 1000))
 
     def test_all_replayed_usage_has_no_own_session_and_skips_replayed_limit_readings(self):
@@ -145,7 +145,7 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-06T10:00:00Z", 1000, 1000, 0, 100, 95),
             token_count("2026-10-06T10:00:01Z", 1000, 1000, 0, 100, 90),
         ], {"id": "child", "forked_from_id": "parent"}, "2026-10-06T10:00:00Z")
-        sessions, limits = read_sessions(self.root, DateWindow())
+        sessions, limits = read_sessions([self.root], DateWindow())
         self.assertEqual([s.input for s in sessions], [1000])
         self.assertEqual(limits, {"2026-10-05": 40, "2026-10-06": 90})
 
@@ -159,7 +159,7 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-05T10:00:00.200Z", 200, 600, 0, 60, 40),
             token_count("2026-10-05T10:00:00.300Z", 600, 1200, 0, 120, 60),
         ], {"id": "child", "forked_from_id": "parent"}, "2026-10-05T10:00:00Z")
-        sessions, _ = read_sessions(self.root, DateWindow())
+        sessions, _ = read_sessions([self.root], DateWindow())
         self.assertEqual((sessions[0].input, sessions[0].first_request_input), (800, 200))
 
     def test_fallback_anchors_partial_parent_history_and_retains_raw_nested_prefix(self):
@@ -178,5 +178,5 @@ class CodexReportTest(TranscriptCase):
             token_count("2026-10-05T11:00:00.300Z", 300, 1000, 0, 100, 60),
             token_count("2026-10-05T11:00:10Z", 50, 1050, 0, 105, 60),
         ], {"id": "grandchild", "forked_from_id": "child"}, "2026-10-05T11:00:00Z")
-        sessions, _ = read_sessions(self.root, DateWindow())
+        sessions, _ = read_sessions([self.root], DateWindow())
         self.assertEqual([s.input for s in sessions], [300, 50, 500])

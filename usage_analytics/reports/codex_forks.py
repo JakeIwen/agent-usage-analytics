@@ -1,10 +1,12 @@
 """Find the history a Codex rollout continues, and the part of it replayed at its start."""
 from __future__ import annotations
 
+import glob
 import json
+import os
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from usage_analytics.date_buckets import parse_utc, utc_text
 
@@ -73,6 +75,34 @@ def read_rollout_data(path: str) -> CodexRollout:
     if rollout.parent_id == rollout.session_id:
         rollout.parent_id = ""
     return rollout
+
+
+def _without_copies(rollouts: Sequence[CodexRollout]) -> List[CodexRollout]:
+    """Drop a rollout if another one of the same session has all its usage events, at the same times.
+
+    One session can own several files, so the id alone does not make a copy. A file without usage
+    stays: it counts nothing, but can link a session's history together.
+    """
+    def longest_first(rollout: CodexRollout) -> Tuple[int, str]:
+        return -len(rollout.events), json.dumps([rollout.parent_id, rollout.history_id, rollout.history_end,
+                                                 rollout.forked_at])
+
+    by_session: Dict[str, List[CodexRollout]] = defaultdict(list)
+    for rollout in sorted(rollouts, key=longest_first):
+        files = by_session[rollout.session_id]
+        is_copy = rollout.session_id and rollout.events and any(
+            file.events[:len(rollout.events)] == rollout.events for file in files)
+        if not is_copy:
+            files.append(rollout)
+    kept = {id(rollout) for files in by_session.values() for rollout in files}
+    return [rollout for rollout in rollouts if id(rollout) in kept]
+
+
+def read_rollouts(directories: Sequence[str]) -> List[CodexRollout]:
+    """Every rollout under the directories, once, however many of them hold a copy."""
+    paths = {path for directory in directories
+             for path in glob.glob(os.path.join(directory, "**", "*.jsonl"), recursive=True)}
+    return _without_copies([read_rollout_data(path) for path in sorted(paths)])
 
 
 def _requests(events: List[Dict[str, Any]]) -> List[Tuple[int, Tuple[int, ...]]]:

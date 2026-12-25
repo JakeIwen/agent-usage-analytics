@@ -44,7 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--since", default="", metavar="YYYY-MM-DD", help="first UTC day to include")
     parser.add_argument("--until", default="", metavar="YYYY-MM-DD", help="last UTC day to include")
     parser.add_argument("--claude-projects", default=data_paths.CLAUDE_PROJECTS, metavar="DIR")
-    parser.add_argument("--codex-sessions", default=data_paths.CODEX_SESSIONS, metavar="DIR")
+    parser.add_argument("--codex-sessions", action="append", metavar="DIR",
+                        help="read this directory instead of the active and archived sessions; repeat for several")
     parser.add_argument("--rtk-history-db", default=data_paths.RTK_HISTORY_DB, metavar="FILE")
     parser.add_argument("--repos-root", default=data_paths.REPOS_ROOT, metavar="DIR")
     return parser
@@ -54,7 +55,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     context = ReportContext(
         claude_projects=args.claude_projects,
-        codex_sessions=args.codex_sessions,
+        codex_sessions=args.codex_sessions or data_paths.CODEX_SESSION_DIRS,
         rtk_history_db=args.rtk_history_db,
         repos_root=args.repos_root,
         window=DateWindow(since=args.since, until=args.until),

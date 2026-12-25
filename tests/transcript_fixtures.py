@@ -82,9 +82,13 @@ class TranscriptCase(unittest.TestCase):
     def load(self, window: DateWindow = DateWindow()) -> List[Session]:
         return load_sessions(self.root, window)
 
+    def codex_roots(self) -> List[str]:
+        return [self.root]
+
     def report(self, name: str, *options: str) -> str:
         """What the command line prints for one report over the files under the root."""
-        paths = ["--claude-projects", self.root, "--codex-sessions", self.root,
+        paths = ["--claude-projects", self.root,
+                 *(option for root in self.codex_roots() for option in ("--codex-sessions", root)),
                  "--rtk-history-db", os.path.join(self.root, "history.db"), "--repos-root", self.root]
         output = io.StringIO()
         with contextlib.redirect_stdout(output):

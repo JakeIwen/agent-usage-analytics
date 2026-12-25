@@ -35,7 +35,7 @@ with TemporaryDirectory() as directory:
         ])
         Path(directory, name + ".jsonl").write_text(
             "".join(json.dumps(event) + "\n" for event in events))
-    sessions, _ = read_sessions(directory, DateWindow())
+    sessions, _ = read_sessions([directory], DateWindow())
     reported = sum(session.input for session in sessions)
     naive = 1500 + 1200
     actual = 1500 + (1200 - 1000)

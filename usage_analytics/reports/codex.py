@@ -1,15 +1,13 @@
 """Codex report: totals, cache rate, starting request size and weekly-limit readings from Codex's own logs."""
 from __future__ import annotations
 
-import glob
-import os
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 from usage_analytics.date_buckets import month_of, utc_day, week_start
-from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, RolloutLineage, read_rollout_data
+from usage_analytics.reports.codex_forks import TOKEN_FIELDS, CodexRollout, RolloutLineage, read_rollouts
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import DateWindow
 from usage_analytics.text_report import percent, section, table, tokens
@@ -118,11 +116,10 @@ def _limit_readings(rollout: CodexRollout, skipped: int, window: DateWindow) -> 
             yield day, used
 
 
-def read_sessions(sessions_root: str, window: DateWindow) -> Tuple[List[CodexSession], Dict[str, float]]:
+def read_sessions(directories: Sequence[str], window: DateWindow) -> Tuple[List[CodexSession], Dict[str, float]]:
     sessions: List[CodexSession] = []
     limits: Dict[str, float] = {}
-    paths = sorted(glob.glob(os.path.join(sessions_root, "**", "*.jsonl"), recursive=True))
-    rollouts = [read_rollout_data(path) for path in paths]
+    rollouts = read_rollouts(directories)
     lineage = RolloutLineage(rollouts)
     for rollout in rollouts:
         skipped = lineage.replay_end(rollout)
