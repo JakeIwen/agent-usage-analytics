@@ -51,7 +51,7 @@ and follow the same request de-duplication rule.
 - `usage_analytics/reports/`: report modules with data functions plus
   `render(context) -> str`, and their report-local support modules.
 - `usage_analytics/reports/codex_forks.py`: marker-filtered Codex rollout reader,
-  parent metadata, matching replay prefixes and rewritten-burst fallback.
+  parent and history metadata, matching replay prefixes and rewritten-burst fallback.
 - `usage_analytics/cli.py`: argument parsing and the report registry.
 - `tests/transcript_fixtures.py`: builders for synthetic transcript lines and
   the `TranscriptCase` base class.
@@ -115,7 +115,15 @@ and follow the same request de-duplication rule.
   older weekly-limit readings, so their readings are skipped too. Missing or unanchored parents
   use ccusage's dense rewritten-burst heuristic: at least two opening usage
   events, with gaps no greater than one second, ending at the first longer pause.
-  Without that evidence, usage is kept, so isolated forks can still overcount.
+- A Codex rollout can open with another rollout's cumulative total and no replay.
+  `session_meta.payload.history_base` (`thread_id`, `end_ordinal_exclusive`) then
+  names the history; after a resume in a new file its `thread_id` is the session's
+  own id, so one id can own several rollouts. For a rollout with a `history_base`
+  or a parent, the first snapshot past any replay adds only its `last_token_usage`
+  (nothing if that has no input count). This is decided from the rollout's own
+  metadata, not by finding the parent, which may be archived or deleted. With
+  neither, the opening total is the session's own: an unexplained balance is not
+  evidence of inheritance.
 - Some Claude Code transcripts contain only the initial all-uncached usage
   block for models served through a gateway. Choosing the block with the most
   output fixes repeated lines when a final block exists; it cannot recover a

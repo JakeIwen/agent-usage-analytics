@@ -91,8 +91,21 @@ subagent history in [PR #1218](https://github.com/ccusage/ccusage/pull/1218) and
 The `codex` report detects those parent relationships, skips the child's
 matching leading usage history up to the fork, and subtracts its inherited
 counters. If the parent is missing or cannot anchor the prefix, it uses ccusage's
-heuristic for a dense opening burst of rewritten timestamps; without that
-evidence it keeps the usage. To reproduce on logs, identify a fork through its
+heuristic for a dense opening burst of rewritten timestamps.
+
+A fork can also carry the parent's running total without replaying anything, and
+so can a session resumed in a new file; Codex then names the earlier history in
+`session_meta.history_base`. When a session names a parent or such a history, its
+first counted usage event adds only that event's own `last_token_usage`, and later
+events add their increases. The rest of the opening total belongs to the earlier
+session and is counted there, or not at all if that session's log is gone. If the
+first event has no `last_token_usage` input, it adds nothing, because its own share
+cannot be told from the inherited one. A session that names no earlier history
+keeps its whole opening total. One overcount remains possible: a single
+replayed event that matches neither the parent's opening usage nor a burst counts
+as the child's own request.
+
+To reproduce on logs, identify a fork through its
 `session_meta` parent relationship, compare its opening `total_token_usage` with
 the parent's counter at the fork, then compare the sum of final counters with the
 parent total plus only the child's new usage. Deduping Claude `requestId` values

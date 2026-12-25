@@ -378,12 +378,18 @@ class RtkCountingTest(CountedEventsCase):
         self.assert_reruns(6)  # the seventh is too far from the filtered run
 
 
-class CodexCountingTest(CountedEventsCase):
+class CodexRolloutCase(CountedEventsCase):
     def write_rollout(self, events, name="rollout.jsonl", **metadata) -> None:
         with open(os.path.join(self.root, name), "w") as handle:
             meta = {"type": "session_meta", "timestamp": events[0]["timestamp"], "payload": metadata}
             handle.write("".join(json.dumps(line) + "\n" for line in [meta, *events]))
 
+    def assert_usage(self, options, sessions, total, cached, output) -> None:
+        text = self.report("codex", *options)
+        self.assertIn(f"Sessions with usage: {sessions}\nInput: {total}, from cache: {cached}\nOutput: {output},", text)
+
+
+class CodexCountingTest(CodexRolloutCase):
     def write_four_days(self) -> None:
         self.write_rollout([
             token_count(BEFORE, 1_000, 1_000, 800, 100, 10), token_count(FIRST, 1_500, 2_500, 2_000, 140, 20),
@@ -417,10 +423,6 @@ class CodexCountingTest(CountedEventsCase):
         self.assertIn("Input: 300,", self.report("codex", *RANGE))
         # The parent's own 1,000 and the 200 the child added that day.
         self.assertIn("Input: 1.20K,", self.report("codex", "--until", "2026-09-30"))
-
-    def assert_usage(self, options, sessions, total, cached, output) -> None:
-        text = self.report("codex", *options)
-        self.assertIn(f"Sessions with usage: {sessions}\nInput: {total}, from cache: {cached}\nOutput: {output},", text)
 
     def test_drop_with_an_incomplete_last_request_never_mixes_in_cumulative_fields(self):
         for last, total, cached, output in (({"input_tokens": 10}, 910, "89.0%", 90),
@@ -457,3 +459,85 @@ class CodexCountingTest(CountedEventsCase):
                             token_count(FIRST, 100, 800, 650, 80, 10)])
         self.assert_usage((), 1, "1.01K", "85.6%", 102)
         self.assert_usage(RANGE, 1, 110, "50.0%", 12)
+
+
+class CodexInheritedBalanceTest(CodexRolloutCase):
+    """A rollout that continues earlier history opens with that history's counter already on its own."""
+
+    BASE = {"thread_id": "parent", "end_ordinal_exclusive": 40, "end_byte_offset": 9_000}
+    LINEAGES = {
+        "fork that refers to its history": {"id": "child", "forked_from_id": "parent", "history_base": BASE},
+        "resumed in a new file": {"id": "parent", "history_base": BASE},
+        "fork without a reference": {"id": "child", "forked_from_id": "parent"},
+        "spawned from the parent": {
+            "id": "child", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "parent"}}}},
+    }
+
+    def write_parent(self, name="a.jsonl") -> None:
+        self.write_rollout([token_count(BEFORE, 400, 400, 300, 40, 10), token_count(BEFORE, 600, 1_000, 800, 100, 10)],
+                           name=name, id="parent")
+
+    def continuation(self):
+        """Opens at the parent's 1,000 input and 100 output plus its own first request, then adds another."""
+        opening = token_count(FIRST, 200, 1_200, 900, 120, 10)
+        opening["payload"]["info"]["last_token_usage"] = {
+            "input_tokens": 200, "cached_input_tokens": 100, "output_tokens": 20, "reasoning_output_tokens": 10}
+        return [opening, token_count(LAST, 300, 1_500, 1_000, 150, 10)]
+
+    def test_opening_balance_is_counted_only_in_the_session_it_came_from(self):
+        for lineage, metadata in self.LINEAGES.items():
+            for parent, child in (("a.jsonl", "b.jsonl"), ("b.jsonl", "a.jsonl")):
+                with self.subTest(lineage=lineage, child=child):
+                    self.write_parent(parent)
+                    self.write_rollout(self.continuation(), name=child, **metadata)
+                    self.assert_usage((), 2, "1.50K", "66.7%", 150)
+
+    def test_opening_balance_is_not_counted_when_the_session_it_came_from_is_gone(self):
+        for lineage, metadata in self.LINEAGES.items():
+            with self.subTest(lineage=lineage):
+                self.write_rollout(self.continuation(), **metadata)
+                self.assert_usage((), 1, 500, "40.0%", 50)
+
+    def test_ranges_split_across_the_fork_add_up_to_the_whole(self):
+        self.write_parent()
+        self.write_rollout(self.continuation(), name="b.jsonl", **self.LINEAGES["fork that refers to its history"])
+        self.assert_usage(("--until", "2026-09-30"), 1, "1.00K", "80.0%", 100)
+        self.assert_usage(("--since", "2026-10-01", "--until", "2026-10-01"), 1, 200, "50.0%", 20)
+        self.assert_usage(("--since", "2026-10-02"), 1, 300, "33.3%", 30)
+        self.assert_usage(("--since", "2026-10-01"), 1, 500, "40.0%", 50)
+
+    def test_replayed_opening_events_are_skipped_and_their_balance_subtracted_once(self):
+        self.write_parent()
+        replay = [token_count(FIRST, 400, 400, 300, 40, 10), token_count(FIRST, 600, 1_000, 800, 100, 10)]
+        self.write_rollout([*replay, *self.continuation()], name="b.jsonl",
+                           **self.LINEAGES["fork that refers to its history"])
+        self.assert_usage((), 2, "1.50K", "66.7%", 150)
+
+    def test_counter_that_drops_after_an_inherited_opening(self):
+        self.write_rollout([*self.continuation(), token_count(LAST, 100, 100, 50, 10, 10),
+                            token_count(LAST, 50, 150, 75, 15, 10)],
+                           **self.LINEAGES["fork that refers to its history"])
+        self.assert_usage((), 1, 650, "42.3%", 65)
+
+    def test_continued_session_whose_counter_started_from_zero_keeps_its_opening(self):
+        self.write_rollout([token_count(FIRST, 200, 200, 100, 20, 10), token_count(LAST, 300, 500, 200, 50, 10)],
+                           **self.LINEAGES["fork that refers to its history"])
+        self.assert_usage((), 1, 500, "40.0%", 50)
+
+    def test_opening_that_does_not_say_what_its_own_request_used(self):
+        for last in (None, {}, {"output_tokens": 20}):
+            events = self.continuation()
+            events[0]["payload"]["info"]["last_token_usage"] = last
+            with self.subTest(last=last, continues=True):
+                self.write_rollout(events, **self.LINEAGES["fork that refers to its history"])
+                self.assert_usage((), 1, 300, "33.3%", 30)
+            with self.subTest(last=last, continues=False):
+                self.write_rollout(events, id="ordinary")
+                self.assert_usage((), 1, "1.50K", "66.7%", 150)
+
+    def test_opening_balance_of_a_session_that_continues_nothing_is_its_own(self):
+        for metadata in ({"id": "ordinary"}, {"id": "ordinary", "history_base": None},
+                         {"id": "ordinary", "forked_from_id": "ordinary"}):
+            with self.subTest(metadata=metadata):
+                self.write_rollout(self.continuation(), **metadata)
+                self.assert_usage((), 1, "1.50K", "66.7%", 150)

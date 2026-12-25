@@ -50,6 +50,11 @@ log version. Repeated events and copied history are not new requests. Do not
 subtract the first child request's usage as though it were an inherited offset;
 establish the counter at the fork before attributing deltas.
 
+A child can also open at the parent's counter without replaying its events; its
+`session_meta` then has a `history_base`. There the counter at the fork is the
+first event's `total_token_usage` minus its `last_token_usage`, which should equal
+one of the parent's own totals.
+
 ## Missing final gateway records
 
 Three synthetic requests each start with 1,000 input tokens marked uncached.

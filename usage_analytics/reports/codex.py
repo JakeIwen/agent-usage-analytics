@@ -37,13 +37,9 @@ class WeekTotal:
     output: int = 0
 
 
-def _usage_added(total: Dict[str, int], previous: Dict[str, int], last: Dict[str, int]) -> Dict[str, int]:
-    """What one snapshot of the cumulative counters adds to the one before it."""
-    added = {key: (total.get(key) or 0) - (previous.get(key) or 0) for key in TOKEN_FIELDS}
-    if min(added.values()) >= 0:
-        return added
-    # Codex restarts its counters inside a session, and sometimes only steps them back. After a
-    # restart the snapshot is its own first request; otherwise only that request's usage is new.
+def _last_request(total: Dict[str, int], last: Dict[str, int]) -> Dict[str, int]:
+    """What a snapshot adds when the counter before it is unknown or higher: its own last request."""
+    # A counter that started from zero for this request holds exactly that request, in full.
     restarted = all(last[key] == total.get(key) for key in TOKEN_FIELDS if key in last)
     source = total if restarted else last
     added = {key: source.get(key) or 0 for key in TOKEN_FIELDS}
@@ -51,6 +47,24 @@ def _usage_added(total: Dict[str, int], previous: Dict[str, int], last: Dict[str
     added["cached_input_tokens"] = min(added["cached_input_tokens"], added["input_tokens"])
     added["reasoning_output_tokens"] = min(added["reasoning_output_tokens"], added["output_tokens"])
     return added
+
+
+def _usage_added(total: Dict[str, int], previous: Dict[str, int], last: Dict[str, int]) -> Dict[str, int]:
+    """What one snapshot of the cumulative counters adds to the one before it."""
+    added = {key: (total.get(key) or 0) - (previous.get(key) or 0) for key in TOKEN_FIELDS}
+    # Codex restarts its counters inside a session, and sometimes only steps them back.
+    return added if min(added.values()) >= 0 else _last_request(total, last)
+
+
+def _opening_usage(total: Dict[str, int], last: Dict[str, int]) -> Dict[str, int]:
+    """What the first snapshot of a rollout that continues another one adds.
+
+    The rest of its total is the other rollout's usage, and is counted there. Without the size of
+    the last request the two cannot be told apart, so the snapshot only sets the starting counter.
+    """
+    if last.get("input_tokens") is None:
+        return dict.fromkeys(TOKEN_FIELDS, 0)
+    return _last_request(total, last)
 
 
 def _own_usage(rollout: CodexRollout, skipped: int) -> Iterator[Tuple[str, Dict[str, int], int]]:
@@ -63,7 +77,10 @@ def _own_usage(rollout: CodexRollout, skipped: int) -> Iterator[Tuple[str, Dict[
             continue
         if index >= skipped and total != previous:
             last = info.get("last_token_usage") or {}
-            added = _usage_added(total, previous, last)
+            if rollout.continues_history and not previous:
+                added = _opening_usage(total, last)
+            else:
+                added = _usage_added(total, previous, last)
             if any(added.values()):
                 yield event["timestamp"], added, last.get("input_tokens") or added["input_tokens"]
         previous = total

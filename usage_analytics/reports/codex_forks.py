@@ -19,7 +19,15 @@ class CodexRollout:
     session_id: str = ""
     parent_id: str = ""
     forked_at: str = ""
+    # Its history is in another rollout, which it names instead of replaying. After a resume that can
+    # be an earlier file with this same session id.
+    refers_to_history: bool = False
     events: List[Dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def continues_history(self) -> bool:
+        """Whether its cumulative counters can open with another rollout's usage in them."""
+        return self.refers_to_history or bool(self.parent_id)
 
 
 def read_rollout_data(path: str) -> CodexRollout:
@@ -50,6 +58,7 @@ def read_rollout_data(path: str) -> CodexRollout:
                     parent_id = spawn.get("parent_thread_id") if isinstance(spawn, dict) else None
                 rollout.parent_id = parent_id if isinstance(parent_id, str) else ""
                 rollout.forked_at = entry.get("timestamp") or ""
+                rollout.refers_to_history = isinstance(payload.get("history_base"), dict)
             elif payload.get("type") == "token_count":
                 rollout.events.append({"timestamp": entry.get("timestamp") or "", **payload})
     # A self-reference is not evidence that another rollout's history was copied.
