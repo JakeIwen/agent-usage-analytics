@@ -6,7 +6,7 @@ import sqlite3
 import urllib.parse
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from usage_analytics.date_buckets import NO_DATE, utc_day
 from usage_analytics.reports.context import ReportContext
@@ -103,11 +103,21 @@ def category_totals(commands: Sequence[RtkCommand]) -> Dict[str, CategoryTotal]:
 
 
 def _first_words(command: str) -> str:
-    return " ".join(re.sub(r"^rtk proxy\s+", "", command.strip()).split()[:2])
+    return " ".join(re.sub(r"^rtk (proxy\s+)?", "", command.strip()).split()[:2])
 
 
-def _add_bash_call(stats: BypassStats, tool: ToolCall, rewritten: bool, history: Sequence[str]) -> None:
-    """`history` holds the first words of the session's earlier Bash calls."""
+def _filtered_words(tool: ToolCall, rewritten: bool) -> Optional[str]:
+    """The first words of a command whose output went through RTK's filter, else None."""
+    command = tool.command.lstrip()
+    if command.startswith("rtk proxy") or not (rewritten or command.startswith("rtk ")):
+        return None
+    return _first_words(command)
+
+
+def _add_bash_call(
+    stats: BypassStats, tool: ToolCall, rewritten: bool, history: Sequence[Optional[str]]
+) -> None:
+    """`history` holds `_filtered_words` of each earlier Bash call in the session."""
     stats.bash_calls += 1
     stats.rewritten += rewritten
     verbs = _PROXY_CALL.findall(tool.command)
@@ -129,14 +139,15 @@ def bypass_stats(sessions: Sequence[Session]) -> BypassStats:
     }
     for session in sessions:
         # Uncounted calls are history too: a counted call can repeat one of them.
-        history: List[str] = []
+        history: List[Optional[str]] = []
         for turn in session.turns:
             for tool in turn.tools:
                 if tool.name != ToolName.BASH:
                     continue
+                rewritten = tool.tool_use_id in rewritten_ids
                 if turn.counted:
-                    _add_bash_call(stats, tool, tool.tool_use_id in rewritten_ids, history)
-                history.append(_first_words(tool.command))
+                    _add_bash_call(stats, tool, rewritten, history)
+                history.append(_filtered_words(tool, rewritten))
     return stats
 
 

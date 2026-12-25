@@ -333,13 +333,19 @@ class RtkCountingTest(CountedEventsCase):
         connection.close()
 
     @staticmethod
-    def bash(request_id, command, timestamp=FIRST):
-        return assistant(request_id, timestamp=timestamp, tools=[tool_use(request_id, "Bash", command=command)])
+    def bash(request_id, command, timestamp=FIRST, filtered=False):
+        """A Bash call, rewritten by the RTK hook when `filtered`, and its result."""
+        hook = attachment("hook_success", toolUseID=request_id, stdout="RTK auto-rewrite" if filtered else "")
+        call = assistant(request_id, timestamp=timestamp, tools=[tool_use(request_id, "Bash", command=command)])
+        return [call, hook, tool_result(request_id, "output")]
+
+    def assert_reruns(self, count, *options) -> None:
+        self.assertRegex(self.report("rtk", *options), rf"Calls starting with `rtk proxy`: \d+, of which {count} repeat")
 
     def test_rerun_of_a_command_from_just_before_the_range_is_a_rerun(self):
         self.write("proj/s1.jsonl", [
-            prompt("go"), self.bash("r1", "git diff a", BEFORE), self.bash("r2", "rtk proxy git diff a", FIRST),
-            self.bash("r3", "rtk proxy git diff a", AFTER),
+            prompt("go"), *self.bash("r1", "git diff a", BEFORE, filtered=True),
+            *self.bash("r2", "rtk proxy git diff a", FIRST), *self.bash("r3", "rtk proxy git diff a", AFTER),
         ])
         text = self.report("rtk", *RANGE)
         self.assertIn("RTK log: 2 commands, 2026-10-01 to 2026-10-02", text)
@@ -347,11 +353,29 @@ class RtkCountingTest(CountedEventsCase):
         self.assertIn("Calls starting with `rtk proxy`: 1, of which 1 repeat", text)
 
     def test_rerun_right_after_a_resume_is_a_rerun(self):
-        self.write_resumed([prompt("go"), self.bash("r1", "git diff a")],
-                           [prompt("again"), self.bash("r2", "rtk proxy git diff a")])
+        self.write_resumed([prompt("go"), *self.bash("r1", "git diff a", filtered=True)],
+                           [prompt("again"), *self.bash("r2", "rtk proxy git diff a")])
         text = self.report("rtk")
         self.assertIn("Bash calls in transcripts: 2,", text)
         self.assertIn("Calls starting with `rtk proxy`: 1, of which 1 repeat", text)
+
+    def test_only_a_command_that_went_through_the_filter_can_be_rerun(self):
+        proxy = "rtk proxy git diff a"
+        for name, first, filtered, reruns in (("proxy", proxy, False, 0), ("not rewritten", "git diff a", False, 0),
+                                              ("rewritten", "git diff a", True, 1), ("typed", "rtk git diff a", False, 1)):
+            with self.subTest(first=name):
+                self.write("proj/s1.jsonl", [
+                    prompt("go"), *self.bash("r1", first, BEFORE, filtered), *self.bash("r2", proxy, FIRST),
+                ])
+                self.assert_reruns(reruns)
+                self.assert_reruns(reruns, *RANGE)
+
+    def test_bypasses_still_use_up_the_look_back(self):
+        self.write("proj/s1.jsonl", [
+            prompt("go"), *self.bash("r0", "git diff a", filtered=True),
+            *[line for n in range(1, 8) for line in self.bash(f"r{n}", "rtk proxy git diff a")],
+        ])
+        self.assert_reruns(6)  # the seventh is too far from the filtered run
 
 
 class CodexCountingTest(CountedEventsCase):
