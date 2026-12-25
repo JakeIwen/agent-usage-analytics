@@ -1,4 +1,7 @@
 """Every report figure covers the UTC date range and counts a resumed session's copied lines once."""
+import os
+import sqlite3
+
 from tests.transcript_fixtures import TranscriptCase, assistant, attachment, prompt, system, tool_result, tool_use
 from usage_analytics.context_sources import Source
 from usage_analytics.reports.instructions import CHANNEL_READ, CHANNEL_START
@@ -275,3 +278,36 @@ class RequestTotalsCountingTest(CountedEventsCase):
         self.write_resumed(original, [prompt("more"), assistant("r2", context=(0, 10, 50_000), output=10)])
         self.assertEqual(self.row(self.report("totals"), MAIN)[:2], ["2", "100K"])
         self.assertEqual(self.row(self.report("growth").split("Thinking stays")[1], MAIN)[:3], ["20", "50.0%", "10"])
+
+
+class RtkCountingTest(CountedEventsCase):
+    def setUp(self) -> None:
+        super().setUp()
+        connection = sqlite3.connect(os.path.join(self.root, "history.db"))
+        connection.execute("create table commands (timestamp text, original_cmd text, rtk_cmd text, "
+                           "input_tokens integer, output_tokens integer, saved_tokens integer)")
+        connection.executemany("insert into commands values (?, 'git diff', 'rtk git diff', 100, 10, 90)",
+                               [(BEFORE,), (FIRST,), (LAST,), (AFTER,)])
+        connection.commit()
+        connection.close()
+
+    @staticmethod
+    def bash(request_id, command, timestamp=FIRST):
+        return assistant(request_id, timestamp=timestamp, tools=[tool_use(request_id, "Bash", command=command)])
+
+    def test_rerun_of_a_command_from_just_before_the_range_is_a_rerun(self):
+        self.write("proj/s1.jsonl", [
+            prompt("go"), self.bash("r1", "git diff a", BEFORE), self.bash("r2", "rtk proxy git diff a", FIRST),
+            self.bash("r3", "rtk proxy git diff a", AFTER),
+        ])
+        text = self.report("rtk", *RANGE)
+        self.assertIn("RTK log: 2 commands, 2026-10-01 to 2026-10-02", text)
+        self.assertIn("Bash calls in transcripts: 1,", text)
+        self.assertIn("Calls starting with `rtk proxy`: 1, of which 1 repeat", text)
+
+    def test_rerun_right_after_a_resume_is_a_rerun(self):
+        self.write_resumed([prompt("go"), self.bash("r1", "git diff a")],
+                           [prompt("again"), self.bash("r2", "rtk proxy git diff a")])
+        text = self.report("rtk")
+        self.assertIn("Bash calls in transcripts: 2,", text)
+        self.assertIn("Calls starting with `rtk proxy`: 1, of which 1 repeat", text)

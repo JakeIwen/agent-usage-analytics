@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Sequence
 
 from usage_analytics.reports.context import ReportContext
-from usage_analytics.request_turns import Session, counted_turns
+from usage_analytics.request_turns import Session
 from usage_analytics.text_report import percent, section, table, tokens
-from usage_analytics.transcript_records import ToolName
+from usage_analytics.transcript_records import ToolCall, ToolName
 
 # Claude Code truncates Bash output past this many characters, so raw output beyond it could
 # never have reached the model. RTK estimates tokens as characters / 4.
@@ -105,6 +105,18 @@ def _first_words(command: str) -> str:
     return " ".join(re.sub(r"^rtk proxy\s+", "", command.strip()).split()[:2])
 
 
+def _add_bash_call(stats: BypassStats, tool: ToolCall, rewritten: bool, history: Sequence[str]) -> None:
+    """`history` holds the first words of the session's earlier Bash calls."""
+    stats.bash_calls += 1
+    stats.rewritten += rewritten
+    verbs = _PROXY_CALL.findall(tool.command)
+    stats.proxy_calls += bool(verbs)
+    stats.verbs.update(verb.rsplit("/", 1)[-1] for verb in verbs)
+    if tool.command.lstrip().startswith("rtk proxy"):
+        stats.proxy_first += 1
+        stats.reruns += _first_words(tool.command) in history[-RERUN_LOOKBACK:]
+
+
 def bypass_stats(sessions: Sequence[Session]) -> BypassStats:
     stats = BypassStats()
     rewritten_ids = {
@@ -114,21 +126,16 @@ def bypass_stats(sessions: Sequence[Session]) -> BypassStats:
         for item in turn.added
         if item.rtk_rewritten and item.tool
     }
-    recent: Dict[str, List[str]] = defaultdict(list)
-    for session, turn in counted_turns(sessions):
-        history = recent[session.transcript.path]
-        for tool in turn.tools:
-            if tool.name != ToolName.BASH:
-                continue
-            stats.bash_calls += 1
-            stats.rewritten += tool.tool_use_id in rewritten_ids
-            verbs = _PROXY_CALL.findall(tool.command)
-            stats.proxy_calls += bool(verbs)
-            stats.verbs.update(verb.rsplit("/", 1)[-1] for verb in verbs)
-            if tool.command.lstrip().startswith("rtk proxy"):
-                stats.proxy_first += 1
-                stats.reruns += _first_words(tool.command) in history[-RERUN_LOOKBACK:]
-            history.append(_first_words(tool.command))
+    for session in sessions:
+        # Uncounted calls are history too: a counted call can repeat one of them.
+        history: List[str] = []
+        for turn in session.turns:
+            for tool in turn.tools:
+                if tool.name != ToolName.BASH:
+                    continue
+                if turn.counted:
+                    _add_bash_call(stats, tool, tool.tool_use_id in rewritten_ids, history)
+                history.append(_first_words(tool.command))
     return stats
 
 

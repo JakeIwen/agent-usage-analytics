@@ -68,7 +68,7 @@ and follow the same request de-duplication rule.
   `counted_turns` or `Session.stop_hook_runs`, never `transcript.records`.
 - Uncounted turns still matter as context: counted requests re-read what they
   added (`CarryIndex`), and they are the "before" that a cache miss, repeated
-  file load or calibration pair is judged against.
+  file load, `rtk proxy` rerun or calibration pair is judged against.
 - Content is dated by the first request that included it, a Stop-hook run by its
   own timestamp, and a blocked stop by the request that carried its feedback.
 - "Input" in every report means input + cache writes + cache reads for a
