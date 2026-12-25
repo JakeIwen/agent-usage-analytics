@@ -78,7 +78,9 @@ and follow the same request de-duplication rule.
   added (`CarryIndex`), and they are the "before" that a cache miss, repeated
   file load, `rtk proxy` rerun or calibration pair is judged against.
 - Content is dated by the first request that included it, a Stop-hook run by its
-  own timestamp, and a blocked stop by the request that carried its feedback.
+  own timestamp, and a blocked stop by the request that carried its feedback. Sums
+  must be additive: the parts of a split range add up to the whole. (Counts of
+  transcripts and sessions are not; one can fall in both parts.)
 - "Input" in every report means input + cache writes + cache reads for a
   request, summed over requests. Content added once is re-read by every later
   request, so a source's share depends on session length as much as its size.
