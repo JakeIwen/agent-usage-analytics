@@ -43,7 +43,8 @@ def calibration(sessions: Sequence[Session]) -> Dict[Tuple[str, str], Ratio]:
     ratios: Dict[Tuple[str, str], Ratio] = defaultdict(Ratio)
     for session in sessions:
         for previous, turn in zip(session.turns, session.turns[1:]):
-            if previous.model != turn.model:
+            # `previous` may lie outside the range: it is only the baseline for what `turn` added.
+            if not turn.counted or previous.model != turn.model:
                 continue
             if not is_gateway_model(turn.model) and turn.usage.cache_read < CACHE_HIT_SHARE * previous.usage.context:
                 continue

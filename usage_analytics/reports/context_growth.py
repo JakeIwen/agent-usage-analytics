@@ -69,6 +69,7 @@ def thinking_totals(sessions: Sequence[Session]) -> Dict[UsageGroup, ThinkingTot
         carry = CarryIndex(session)
         for index, turn in enumerate(session.turns):
             total = totals[usage_group(session.is_subagent, turn.model)]
+            # Uncounted turns included: counted requests re-read their thinking too.
             total.thinking_reread += turn.usage.thinking * carry.output_requests(index)
             if turn.counted:
                 total.input_side += turn.usage.context

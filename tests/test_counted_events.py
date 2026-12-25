@@ -1,0 +1,277 @@
+"""Every report figure covers the UTC date range and counts a resumed session's copied lines once."""
+from tests.transcript_fixtures import TranscriptCase, assistant, attachment, prompt, system, tool_result, tool_use
+from usage_analytics.context_sources import Source
+from usage_analytics.reports.instructions import CHANNEL_READ, CHANNEL_START
+from usage_analytics.usage_groups import UsageGroup
+
+# The range below is inclusive at both ends, so these are the seconds on either side of each bound.
+BEFORE = "2026-09-30T23:59:59Z"
+FIRST = "2026-10-01T00:00:00Z"
+LAST = "2026-10-02T23:59:59Z"
+AFTER = "2026-10-03T00:00:00Z"
+RANGE = ("--since", "2026-10-01", "--until", "2026-10-02")
+MAIN = UsageGroup.CLAUDE_MAIN.value
+NOTE = "/repo/.agent/handoffs/note.md"
+
+
+class CountedEventsCase(TranscriptCase):
+    def write_resumed(self, original, continuation) -> None:
+        """A session, and a second file holding a copy of its lines followed by new ones."""
+        self.write("proj/s1.jsonl", original)
+        self.write("proj/s2.jsonl", [*original, *continuation])
+
+
+class CompositionCountingTest(CountedEventsCase):
+    def write_four_days(self) -> None:
+        self.write("proj/s1.jsonl", [
+            prompt("a" * 240), assistant("r1", timestamp=BEFORE, output=70,
+                                         tools=[tool_use("t1", "Read", file_path="/repo/app.py")]),
+            tool_result("t1", "f" * 2_400), assistant("r2", timestamp=FIRST, output=30),
+            prompt("b" * 720), assistant("r3", timestamp=LAST, output=20),
+            prompt("c" * 24_000), assistant("r4", timestamp=AFTER, output=9_000),
+        ])
+
+    def test_added_once_holds_only_content_added_in_the_range(self):
+        self.write_four_days()
+        text = self.report("composition", *RANGE)
+        # input tokens, share, added once, re-read. Prompts: 100 tokens from before the range sent
+        # twice in it, 300 added in it and sent once.
+        self.assertEqual(self.row(text.split(MAIN)[0], Source.PROMPTS.value), ["500", "n/a", "300", "1x"])
+        self.assertEqual(self.row(text.split(MAIN)[0], Source.FILE_READS.value), ["2.00K", "n/a", "1.00K", "2x"])
+        # r1's 70 tokens are re-read by r2 and r3, r2's 30 by r3.
+        self.assertEqual(self.row(text.split(MAIN)[0], Source.ASSISTANT_OUTPUT.value)[::2], ["170", "50"])
+
+    def test_content_from_before_the_range_is_a_reread_not_an_addition(self):
+        self.write_four_days()
+        text = self.report("composition", "--since", "2026-10-02", "--until", "2026-10-02")
+        self.assertEqual(self.row(text.split(MAIN)[0], Source.FILE_READS.value), ["1.00K", "n/a", "0", "1x"])
+
+    def test_resumed_copy_adds_only_its_new_content(self):
+        self.write_resumed([prompt("a" * 240), assistant("r1", output=50)],
+                           [prompt("b" * 240), assistant("r2")])
+        text = self.report("composition")
+        # The first prompt is sent with r1 and r2, the second with r2: 300 tokens from 200 added.
+        self.assertEqual(self.row(text.split(MAIN)[0], Source.PROMPTS.value), ["300", "n/a", "200", "2x"])
+        self.assertEqual(self.row(text.split(MAIN)[0], Source.ASSISTANT_OUTPUT.value)[2], "50")
+
+
+class StopHookCountingTest(CountedEventsCase):
+    @staticmethod
+    def stop(uuid, timestamp=FIRST):
+        return system("stop_hook_summary", hookInfos=[{"command": "python3 /x/check.py"}],
+                      uuid=uuid, timestamp=timestamp)
+
+    @staticmethod
+    def block(chars):
+        return attachment("hook_blocking_error", rendered="e" * chars)
+
+    def test_runs_are_dated_by_when_the_hook_ran(self):
+        self.write("proj/s1.jsonl", [
+            prompt("go"), assistant("r1", timestamp=BEFORE), self.stop("u1", BEFORE), self.stop("u2", FIRST),
+            prompt("go"), assistant("r2", timestamp=LAST), self.stop("u3", LAST), self.stop("u4", AFTER),
+        ])
+        text = self.report("stop-hooks", *RANGE)
+        self.assertIn("Stops with hooks: 2\n", text)
+        self.assertEqual(self.row(text, "check.py"), ["2"])
+        self.assertIn("Stops with hooks: 4\n", self.report("stop-hooks"))
+
+    def test_runs_copied_by_a_resume_are_counted_once(self):
+        self.write_resumed([prompt("go"), assistant("r1"), self.stop("u1")],
+                           [prompt("more"), assistant("r2"), self.stop("u2")])
+        text = self.report("stop-hooks")
+        self.assertIn("Stops with hooks: 2\n", text)
+        self.assertEqual(self.row(text, "check.py"), ["2"])
+
+    def test_runs_without_an_id_or_a_request_still_count(self):
+        self.write("proj/s1.jsonl", [self.stop(""), self.stop("", AFTER)])
+        self.assertIn("Stops with hooks: 2\n", self.report("stop-hooks"))
+        self.assertIn("Stops with hooks: 1\n", self.report("stop-hooks", *RANGE))
+
+    def test_blocks_outside_the_range_are_left_out(self):
+        self.write("proj/s1.jsonl", [
+            prompt("go"), assistant("r1", timestamp=BEFORE),
+            self.block(111), assistant("r2", timestamp=BEFORE, context=(7, 0, 0)),
+            prompt("go"), assistant("r3", timestamp=FIRST),
+            self.block(222), assistant("r4", timestamp=LAST, context=(40, 0, 0), output=3),
+            assistant("r5", timestamp=AFTER, context=(900, 0, 0)),
+            prompt("go"), assistant("r6", timestamp=AFTER), self.block(333), assistant("r7", timestamp=AFTER),
+        ])
+        text = self.report("stop-hooks", *RANGE)
+        self.assertIn("Blocked stops: 1, causing 1 extra requests and 40 input tokens", text)
+        self.assertEqual(self.row(text, "2026-10-02T23:59"), ["proj", "222", "1", "40", "3"])
+
+    def test_block_copied_by_a_fork_is_listed_once_with_the_requests_of_every_copy(self):
+        shared = [prompt("go"), assistant("r1"), self.block(111), assistant("r2", context=(10, 0, 0))]
+        self.write("proj/s1.jsonl", [*shared, prompt("another way"), assistant("r3")])
+        self.write("proj/s2.jsonl", [*shared, assistant("r4", context=(20, 0, 0)), prompt("thanks"), assistant("r5")])
+        self.assertIn("Blocked stops: 1, causing 2 extra requests and 30 input tokens", self.report("stop-hooks"))
+
+
+class HandoffCountingTest(CountedEventsCase):
+    @staticmethod
+    def use_notes(number, timestamp, chars):
+        """One request that reads a note, lists the folder and writes a note, and one that gets the results."""
+        return [
+            prompt("go"),
+            assistant(f"a{number}", timestamp=timestamp, tools=[
+                tool_use(f"r{number}", "Read", file_path=NOTE),
+                tool_use(f"b{number}", "Bash", command="cat .agent/handoffs/*.md"),
+                tool_use(f"w{number}", "Write", file_path=NOTE, content="w" * chars),
+            ]),
+            tool_result(f"r{number}", "n" * chars), tool_result(f"b{number}", "s" * chars),
+            assistant(f"b{number}", timestamp=timestamp),
+        ]
+
+    def test_reads_commands_and_writes_outside_the_range_are_left_out(self):
+        self.write("proj/s1.jsonl", [
+            *self.use_notes(1, BEFORE, 240), *self.use_notes(2, FIRST, 2_400), *self.use_notes(3, AFTER, 24_000),
+        ])
+        # reads, chars, shell commands, chars, input tokens, writes, chars. The input tokens keep the
+        # first notes' 200 tokens, sent again with both requests in the range.
+        self.assertEqual(self.row(self.report("handoffs", *RANGE), MAIN),
+                         ["1", "2400", "1", "2400", "2.40K", "1", "2400"])
+
+    def test_notes_only_carried_into_the_range_still_show_their_input(self):
+        self.write("proj/s1.jsonl", [*self.use_notes(1, BEFORE, 240), prompt("go"), assistant("r9", timestamp=FIRST)])
+        self.assertEqual(self.row(self.report("handoffs", *RANGE), MAIN), ["0", "0", "0", "0", "200", "0", "0"])
+
+    def test_activity_copied_by_a_resume_is_counted_once(self):
+        self.write_resumed(self.use_notes(1, FIRST, 240), [prompt("more"), assistant("r9")])
+        self.assertEqual(self.row(self.report("handoffs"), MAIN), ["1", "240", "1", "240", "400", "1", "240"])
+
+
+class SkillCountingTest(CountedEventsCase):
+    @staticmethod
+    def load_skill(number, timestamp, chars, name="debug"):
+        head = f"Base directory for this skill: /x/skills/{name}\n"
+        return [
+            prompt("go"),
+            assistant(f"a{number}", timestamp=timestamp, tools=[tool_use(f"t{number}", "Skill", skill=name)]),
+            tool_result(f"t{number}", ""), prompt(head + "d" * (chars - len(head)), meta=True),
+            assistant(f"b{number}", timestamp=timestamp),
+        ]
+
+    def test_loads_and_calls_outside_the_range_are_left_out(self):
+        self.write("proj/s1.jsonl", [
+            *self.load_skill(1, BEFORE, 240), *self.load_skill(2, FIRST, 480), *self.load_skill(3, AFTER, 9_600),
+            *self.load_skill(4, AFTER, 240, name="late"),
+        ])
+        text = self.report("skills", *RANGE)
+        bodies = text.split("skill body")[1]
+        self.assertEqual(self.row(bodies, "debug"), ["1", "480", "400"])  # 100 tokens twice, 200 once
+        self.assertNotIn("late", bodies)
+        self.assertEqual(self.row(text.split("skill body")[0], "debug"), [MAIN, "1"])
+
+    def test_body_loaded_before_the_range_shows_the_input_it_still_costs(self):
+        self.write("proj/s1.jsonl", [*self.load_skill(1, BEFORE, 240), prompt("go"), assistant("r9", timestamp=FIRST)])
+        self.assertEqual(self.row(self.report("skills", *RANGE), "debug"), ["0", "240", "100"])
+
+    def test_body_copied_by_a_resume_is_one_load(self):
+        self.write_resumed(self.load_skill(1, FIRST, 240), [prompt("more"), assistant("r9")])
+        text = self.report("skills")
+        self.assertEqual(self.row(text.split("skill body")[1], "debug"), ["1", "240", "200"])
+        self.assertEqual(self.row(text.split("skill body")[0], "debug"), [MAIN, "1"])
+
+
+class InstructionLoadCountingTest(CountedEventsCase):
+    @staticmethod
+    def read_file(number, timestamp, chars, path="/repo/AGENTS.md"):
+        return [
+            prompt("go"),
+            assistant(f"a{number}", timestamp=timestamp, tools=[tool_use(f"t{number}", "Read", file_path=path)]),
+            tool_result(f"t{number}", "i" * chars), assistant(f"b{number}", timestamp=timestamp),
+        ]
+
+    def assert_loads(self, text, transcripts, repeated, most, chars) -> None:
+        self.assertIn(f"loaded a project instruction file: {transcripts}\n", text)
+        self.assertIn(f"more than once: {repeated} (most copies in one transcript: {most})", text)
+        self.assertIn(f"second and later copies: {chars}\n", text)
+
+    def test_repeat_in_the_range_of_a_file_first_loaded_before_it_is_a_repeat(self):
+        self.write("proj/s1.jsonl", [
+            attachment("instructions", files=[{"path": "/repo/AGENTS.md", "content": "a" * 800}], rendered="a" * 800),
+            *self.read_file(1, BEFORE, 700), *self.read_file(2, FIRST, 600), *self.read_file(3, AFTER, 500),
+        ])
+        text = self.report("instructions", *RANGE)
+        self.assert_loads(text, transcripts=1, repeated=1, most=3, chars=600)
+        self.assertIn(f"  {CHANNEL_READ}: 1\n", text)
+        self.assertNotIn(CHANNEL_START + ":", text)
+        self.assert_loads(self.report("instructions"), transcripts=1, repeated=1, most=4, chars=700 + 600 + 500)
+
+    def test_repeats_before_or_after_the_range_do_not_make_a_repeat_in_it(self):
+        self.write("proj/s1.jsonl", [
+            *self.read_file(1, BEFORE, 700), *self.read_file(2, BEFORE, 700),
+            *self.read_file(3, FIRST, 600, path="/other/AGENTS.md"),
+            *self.read_file(4, AFTER, 500, path="/other/AGENTS.md"),
+        ])
+        self.write("proj/s2.jsonl", self.read_file(5, BEFORE, 700))
+        self.assert_loads(self.report("instructions", *RANGE), transcripts=1, repeated=0, most=1, chars=0)
+
+    def test_daily_repeat_characters_add_up_to_the_whole(self):
+        self.write("proj/s1.jsonl", [
+            *self.read_file(1, BEFORE, 300), *self.read_file(2, FIRST, 900), *self.read_file(3, LAST, 500),
+        ])
+        for day, chars in (("2026-09-30", 0), ("2026-10-01", 300), ("2026-10-02", 500)):
+            with self.subTest(day=day):
+                self.assertIn(f"later copies: {chars}\n",
+                              self.report("instructions", "--since", day, "--until", day))
+        self.assertIn("later copies: 800\n", self.report("instructions"))
+
+    def test_resumed_copy_counts_only_when_it_loads_again(self):
+        original = self.read_file(1, FIRST, 700)
+        self.write_resumed(original, [prompt("more"), assistant("r9")])
+        self.assert_loads(self.report("instructions"), transcripts=1, repeated=0, most=1, chars=0)
+        self.write_resumed(original, self.read_file(2, FIRST, 600))
+        self.assert_loads(self.report("instructions"), transcripts=2, repeated=1, most=2, chars=600)
+
+
+class CalibrationCountingTest(CountedEventsCase):
+    @staticmethod
+    def pairs(count, timestamp, start=0):
+        """Requests that each add 4800 characters and 2000 tokens to the one before."""
+        return [
+            line for n in range(start, start + count)
+            for line in (prompt("p" * 4_800), assistant(f"r{n}", timestamp=timestamp,
+                                                        context=(0, 2_000, 10_000 + 2_000 * n)))
+        ]
+
+    def pairs_shown(self, *options):
+        lines = [line for line in self.report("calibration", *options).splitlines() if "all content" in line]
+        return [int(line.split()[-2]) for line in lines if line.split()[-1] != "token_rates.py."]
+
+    def test_only_requests_in_the_range_are_measured(self):
+        self.write("proj/s1.jsonl", [
+            *self.pairs(5, BEFORE), *self.pairs(10, FIRST, start=5), *self.pairs(5, AFTER, start=15),
+        ])
+        self.assertEqual(self.pairs_shown(), [19])
+        self.assertEqual(self.pairs_shown(*RANGE), [10])
+
+    def test_pairs_copied_by_a_resume_are_measured_once(self):
+        self.write_resumed(self.pairs(10, FIRST), self.pairs(1, FIRST, start=10))
+        self.assertEqual(self.pairs_shown(), [10])
+
+
+class RequestTotalsCountingTest(CountedEventsCase):
+    """Figures taken from requests alone."""
+
+    def test_totals_and_growth_cover_the_range_only(self):
+        self.write("proj/s1.jsonl", [
+            prompt("go"), assistant("r1", timestamp=BEFORE, context=(0, 50_000, 0), output=100, thinking=100),
+            assistant("r2", timestamp=FIRST, context=(0, 60_000, 0), output=10, thinking=5),
+            assistant("r3", timestamp=LAST, context=(0, 1_000, 60_000), output=10, thinking=5),
+            assistant("r4", timestamp=AFTER, context=(0, 70_000, 0), output=1_000, thinking=1_000),
+        ])
+        totals = self.report("totals", *RANGE)
+        self.assertEqual(self.row(totals, MAIN)[:2], ["2", "121K"])
+        self.assertEqual(self.row(totals, "s1 proj")[:3], ["2026-10-01..2026-10-02", "2", "121K"])
+        growth = self.report("growth", *RANGE)
+        # output, thinking share, thinking re-read (r1's by r2 and r3, r2's by r3), share of input
+        self.assertEqual(self.row(growth.split("Thinking stays")[1], MAIN), ["20", "50.0%", "205", "0.2%"])
+        # r1 is outside the range but is what r2 failed to read back from cache.
+        self.assertEqual(self.row(growth, f"{MAIN}: idle under 5 minutes")[:2], ["1", "60.0K"])
+
+    def test_resumed_copy_adds_only_its_new_requests(self):
+        original = [prompt("go"), assistant("r1", context=(0, 50_000, 0), output=10, thinking=10)]
+        self.write_resumed(original, [prompt("more"), assistant("r2", context=(0, 10, 50_000), output=10)])
+        self.assertEqual(self.row(self.report("totals"), MAIN)[:2], ["2", "100K"])
+        self.assertEqual(self.row(self.report("growth").split("Thinking stays")[1], MAIN)[:3], ["20", "50.0%", "10"])

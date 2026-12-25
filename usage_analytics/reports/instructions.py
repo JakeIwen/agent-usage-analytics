@@ -5,8 +5,8 @@ import glob
 import os
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Dict, List, Sequence, Tuple
 
 from usage_analytics.context_sources import Source, instruction_source
 from usage_analytics.data_paths import HOME, INSTRUCTION_FILENAMES
@@ -34,13 +34,16 @@ class InstructionLoad:
     channel: str
     path: str
     chars: int
+    counted: bool = True  # whether the request it was first sent with is
 
 
 @dataclass
 class RepeatedLoads:
+    """Counted loads. Whether one is a repeat depends on every earlier load in its transcript."""
+
     transcripts: int = 0  # transcripts that loaded a project instruction file
-    repeated: int = 0  # of those, how many loaded the same file more than once
-    most_copies: int = 0
+    repeated: int = 0  # of those, how many loaded a file they already had
+    most_copies: int = 0  # of a file loaded, including copies from before the date range
     repeat_chars: int = 0  # characters in second and later copies
     by_channel: Counter = field(default_factory=Counter)
 
@@ -101,35 +104,47 @@ def _loads(item: ContextItem) -> List[InstructionLoad]:
 
 def _copies_by_file(loads: Sequence[InstructionLoad]) -> List[List[InstructionLoad]]:
     """Group loads of the same file. A relative shell path is assumed to be the file already loaded."""
+    absolute = Counter(_WORKTREE_SEGMENT.sub("", load.path) for load in loads if os.path.isabs(load.path))
+    assumed = max(absolute, key=lambda path: absolute[path]) if absolute else loads[0].path
     groups: Dict[str, List[InstructionLoad]] = defaultdict(list)
-    relative: List[InstructionLoad] = []
     for load in loads:
-        if os.path.isabs(load.path):
-            groups[_WORKTREE_SEGMENT.sub("", load.path)].append(load)
-        else:
-            relative.append(load)
-    if relative:
-        target: Optional[str] = max(groups, key=lambda key: len(groups[key])) if groups else None
-        groups[target or relative[0].path].extend(relative)
+        groups[_WORKTREE_SEGMENT.sub("", load.path) if os.path.isabs(load.path) else assumed].append(load)
     return list(groups.values())
+
+
+def _loads_up_to_last_counted(session: Session) -> List[InstructionLoad]:
+    """In order. Later loads happened after the date range, so they cannot make one in it a repeat."""
+    loads = [
+        replace(load, counted=turn.counted)
+        for turn in session.turns for item in turn.added for load in _loads(item)
+    ]
+    while loads and not loads[-1].counted:
+        loads.pop()
+    return loads
 
 
 def repeated_loads(sessions: Sequence[Session]) -> RepeatedLoads:
     result = RepeatedLoads()
     for session in sessions:
-        loads = [load for turn in session.turns for item in turn.added for load in _loads(item)]
+        loads = _loads_up_to_last_counted(session)
         if not loads:
             continue
         result.transcripts += 1
-        result.by_channel.update(load.channel for load in loads)
-        copies = _copies_by_file(loads)
-        most = max(len(group) for group in copies)
-        result.most_copies = max(result.most_copies, most)
-        if most > 1:
-            result.repeated += 1
-        for group in copies:
-            sizes = sorted((load.chars for load in group), reverse=True)
-            result.repeat_chars += sum(sizes[1:])
+        result.by_channel.update(load.channel for load in loads if load.counted)
+        loaded_again = False
+        for copies in _copies_by_file(loads):
+            if not any(load.counted for load in copies):
+                continue
+            result.most_copies = max(result.most_copies, len(copies))
+            largest = copies[0].chars
+            for load in copies[1:]:
+                if load.counted:
+                    loaded_again = True
+                    # One full copy is needed, so a repeat costs the smaller of itself and the
+                    # largest so far. Summed, that is every character outside the largest copy.
+                    result.repeat_chars += min(load.chars, largest)
+                largest = max(largest, load.chars)
+        result.repeated += loaded_again
     return result
 
 

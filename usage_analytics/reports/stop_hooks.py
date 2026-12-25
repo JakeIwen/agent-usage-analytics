@@ -4,13 +4,13 @@ from __future__ import annotations
 import os
 from collections import Counter
 from dataclasses import dataclass
-from typing import List, Sequence
+from typing import Dict, List, Sequence, Set, Tuple
 
 from usage_analytics.data_paths import project_label
 from usage_analytics.reports.context import ReportContext
 from usage_analytics.request_turns import ItemOrigin, Session
 from usage_analytics.text_report import section, table, tokens
-from usage_analytics.transcript_records import AttachmentKind, SystemRecord, SystemSubtype
+from usage_analytics.transcript_records import AttachmentKind
 
 
 @dataclass
@@ -18,20 +18,19 @@ class StopHookBlock:
     timestamp: str
     project: str
     feedback_chars: int
-    extra_requests: int
-    input_side: int
-    output: int
+    extra_requests: int = 0
+    input_side: int = 0
+    output: int = 0
 
 
 def stop_hook_runs(sessions: Sequence[Session]) -> Counter:
     """Runs per hook script, plus the number of stops under the key 'stops'."""
     runs: Counter = Counter()
     for session in sessions:
-        for record in session.transcript.records:
-            if isinstance(record, SystemRecord) and record.subtype == SystemSubtype.STOP_HOOK_SUMMARY:
-                runs["stops"] += 1
-                for command in record.hook_commands:
-                    runs[os.path.basename(command.split()[-1]) if command.split() else command] += 1
+        for record in session.stop_hook_runs:
+            runs["stops"] += 1
+            for command in record.hook_commands:
+                runs[os.path.basename(command.split()[-1]) if command.split() else command] += 1
     return runs
 
 
@@ -44,29 +43,35 @@ def _starts_new_prompt(turn) -> bool:
 
 
 def stop_hook_blocks(sessions: Sequence[Session]) -> List[StopHookBlock]:
-    """Each time a hook refused the stop, with the requests made before the user's next prompt."""
-    blocks = []
+    """Each time a hook refused the stop, with the counted requests made before the user's next prompt.
+
+    A block belongs to the request that carried its feedback. Copies of that request in resumed and
+    forked sessions are one block, charged with the requests that followed in every copy.
+    """
+    blocks: Dict[Tuple[str, int], StopHookBlock] = {}
+    counted: Set[Tuple[str, int]] = set()
     for session in sessions:
         turns = session.turns
         for index, turn in enumerate(turns):
-            for item in turn.added:
+            for position, item in enumerate(turn.added):
                 if not _is_block(item):
                     continue
+                key = (turn.request_id, position)
+                if turn.counted:
+                    counted.add(key)
                 end = index + 1
                 while end < len(turns) and not _starts_new_prompt(turns[end]):
                     end += 1
                 followers = [later for later in turns[index:end] if later.counted]
-                blocks.append(
-                    StopHookBlock(
-                        timestamp=turn.timestamp,
-                        project=project_label(session.transcript.project),
-                        feedback_chars=item.chars,
-                        extra_requests=len(followers),
-                        input_side=sum(later.usage.context for later in followers),
-                        output=sum(later.usage.output for later in followers),
-                    )
-                )
-    return blocks
+                block = blocks.setdefault(key, StopHookBlock(
+                    timestamp=turn.timestamp,
+                    project=project_label(session.transcript.project),
+                    feedback_chars=item.chars,
+                ))
+                block.extra_requests += len(followers)
+                block.input_side += sum(later.usage.context for later in followers)
+                block.output += sum(later.usage.output for later in followers)
+    return [block for key, block in blocks.items() if key in counted]
 
 
 def render(context: ReportContext) -> str:

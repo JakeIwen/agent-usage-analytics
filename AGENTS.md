@@ -13,7 +13,8 @@ and follow the same request de-duplication rule.
 - `python3 -m usage_analytics <report>`: print one report. Reports: `totals`,
   `growth`, `composition`, `instructions`, `skills`, `handoffs`, `stop-hooks`,
   `rtk`, `codex`, `calibration`, or `all`.
-- `--since YYYY-MM-DD` / `--until YYYY-MM-DD`: limit to a UTC date range.
+- `--since YYYY-MM-DD` / `--until YYYY-MM-DD`: limit to a UTC date range, both
+  days included.
 - `--claude-projects`, `--codex-sessions`, `--rtk-history-db`, `--repos-root`:
   point at other copies of the logs.
 - `python3 -m unittest`: run the tests.
@@ -60,9 +61,16 @@ and follow the same request de-duplication rule.
   Take the whole usage block from the line with the highest output. A per-field
   maximum double counts input, because the gateway's first line reports all
   input as uncached.
-- Resumed and forked sessions copy earlier lines into a new file. A request id
-  is counted once across all files (`Turn.counted`), but copied turns still
-  take part in carry so later requests in the copy are attributed correctly.
+- Resumed and forked sessions copy earlier lines into a new file, with their ids
+  and timestamps. `CountingRule` counts an event once across all files, and only
+  inside the date range. A figure that counts events (requests, content added,
+  reads, loads, calls, hook runs) takes counted ones only: `Turn.counted`,
+  `counted_turns` or `Session.stop_hook_runs`, never `transcript.records`.
+- Uncounted turns still matter as context: counted requests re-read what they
+  added (`CarryIndex`), and they are the "before" that a cache miss, repeated
+  file load or calibration pair is judged against.
+- Content is dated by the first request that included it, a Stop-hook run by its
+  own timestamp, and a blocked stop by the request that carried its feedback.
 - "Input" in every report means input + cache writes + cache reads for a
   request, summed over requests. Content added once is re-read by every later
   request, so a source's share depends on session length as much as its size.

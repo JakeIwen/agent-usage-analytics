@@ -39,6 +39,25 @@ writes and cache reads), summed over every request. A file that is loaded once
 is counted on each later request that still has it in context, because that is
 how it is paid for.
 
+`--since` and `--until` name the first and last UTC day to include. Requests are
+dated by their own timestamp, and content, file reads and skill loads by the
+first request that included them. Within a range:
+
+- "Input tokens" for a source covers every request in the range, including what
+  those requests re-read from before it. A source can therefore show input with
+  nothing "added once", and a skill body or handoff note input with no loads.
+- "Added once" is what entered the context in the range. "Re-read" is how many
+  requests in the range included each token on average, whenever it was added.
+- An instruction file loaded in the range is a repeat if the same transcript had
+  already loaded it, even before the range.
+- A blocked stop is dated by the request that carried its feedback, and its
+  extra requests are those inside the range.
+- Tables of the current setup ignore the range: files and notes on disk, and the
+  instruction files and skill listing of the latest main session.
+
+A resumed or forked session's transcript opens with a copy of earlier lines.
+Copied requests, content, loads and hook runs are counted once.
+
 Totals describe the recorded counters, subject to the two traps below; they are
 not independently verified usage or billing totals. Anything attributed to one
 piece of content is an estimate, because transcripts record characters per

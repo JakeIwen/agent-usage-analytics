@@ -1,13 +1,17 @@
 """Builders for synthetic Claude Code transcript lines, shared by the tests."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
 from typing import Any, Dict, Iterable, List, Sequence, Tuple
 
+from usage_analytics import cli
 from usage_analytics.request_turns import DateWindow, Session, load_sessions
 
 OPUS = "claude-opus-5-5"
@@ -77,3 +81,17 @@ class TranscriptCase(unittest.TestCase):
 
     def load(self, window: DateWindow = DateWindow()) -> List[Session]:
         return load_sessions(self.root, window)
+
+    def report(self, name: str, *options: str) -> str:
+        """What the command line prints for one report over the files under the root."""
+        paths = ["--claude-projects", self.root, "--codex-sessions", self.root,
+                 "--rtk-history-db", os.path.join(self.root, "history.db"), "--repos-root", self.root]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(cli.main([name, *options, *paths]), 0)
+        return output.getvalue()
+
+    def row(self, text: str, label: str) -> List[str]:
+        """The cells after `label` in the one table row that starts with it."""
+        (line,) = [line for line in text.splitlines() if line.startswith(label + "  ")]
+        return re.split(r" {2,}", line[len(label):].strip())

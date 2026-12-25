@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, Sequence
+from typing import Dict, Iterable, Sequence, Set
 
 from usage_analytics.context_carry import CarryIndex
 from usage_analytics.context_sources import Source, classify
@@ -22,8 +22,11 @@ class Composition:
     input_side: int = 0
     # Tokens per source summed over every request that included them.
     reread: Counter = field(default_factory=Counter)
-    # Tokens per source counted once, when first added.
+    # Tokens per source counted once, for content first sent with a counted request.
     added: Counter = field(default_factory=Counter)
+    # Tokens per source counted once, for content any counted request included: `added`, plus what
+    # was already in context when the date range began.
+    carried: Counter = field(default_factory=Counter)
 
     @property
     def remainder(self) -> float:
@@ -33,19 +36,30 @@ class Composition:
 
 def composition(sessions: Sequence[Session]) -> Dict[UsageGroup, Composition]:
     result: Dict[UsageGroup, Composition] = defaultdict(Composition)
+    carried_requests: Set[str] = set()  # resumed copies of a request hold the same content
     for session in sessions:
         carry = CarryIndex(session)
         for index, turn in enumerate(session.turns):
+            if not carry.item_requests(index):
+                continue
             part = result[usage_group(session.is_subagent, turn.model)]
-            part.reread[Source.ASSISTANT_OUTPUT] += turn.usage.output * carry.output_requests(index)
+            once = []
+            if turn.request_id not in carried_requests:
+                carried_requests.add(turn.request_id)
+                once.append(part.carried)
             if turn.counted:
                 part.requests += 1
                 part.input_side += turn.usage.context
-                part.added[Source.ASSISTANT_OUTPUT] += turn.usage.output
+                once.append(part.added)
+            # Uncounted turns included: `carry` charges only the counted requests that re-read them.
+            part.reread[Source.ASSISTANT_OUTPUT] += turn.usage.output * carry.output_requests(index)
+            for total in once:
+                total[Source.ASSISTANT_OUTPUT] += turn.usage.output
             for item in turn.added:
                 for source, chars in classify(item):
                     part.reread[source] += carry.item_tokens(index, chars)
-                    part.added[source] += chars / chars_per_token(turn.model)
+                    for total in once:
+                        total[source] += chars / chars_per_token(turn.model)
     return dict(result)
 
 
@@ -56,6 +70,7 @@ def combined(parts: Iterable[Composition]) -> Composition:
         total.input_side += part.input_side
         total.reread.update(part.reread)
         total.added.update(part.added)
+        total.carried.update(part.carried)
     return total
 
 
@@ -64,10 +79,10 @@ def _composition_table(part: Composition) -> str:
     for source, reread in sorted(part.reread.items(), key=lambda entry: -entry[1]):
         if reread <= 0:
             continue
-        added = part.added[source]
+        carried = part.carried[source]
         rows.append([
-            source.value, tokens(reread), percent(reread, part.input_side), tokens(added),
-            f"{reread / added:.0f}x" if added else "",
+            source.value, tokens(reread), percent(reread, part.input_side), tokens(part.added[source]),
+            f"{reread / carried:.0f}x" if carried else "",
         ])
     rows.append([REMAINDER_LABEL, tokens(part.remainder), percent(part.remainder, part.input_side), "", ""])
     return table(["source", "input tokens", "share", "added once", "re-read"], rows)

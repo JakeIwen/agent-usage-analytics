@@ -103,6 +103,7 @@ class AttachmentRecord:
 class SystemRecord:
     timestamp: str
     subtype: str
+    uuid: str = ""  # kept when a resumed session copies the record
     hook_commands: List[str] = field(default_factory=list)
 
 
@@ -233,6 +234,7 @@ def _system_record(entry: Dict[str, Any]) -> SystemRecord:
     return SystemRecord(
         timestamp=entry.get("timestamp") or "",
         subtype=entry.get("subtype") or "",
+        uuid=entry.get("uuid") or "",
         hook_commands=[
             str(info.get("command") or "") for info in entry.get("hookInfos") or [] if isinstance(info, dict)
         ],

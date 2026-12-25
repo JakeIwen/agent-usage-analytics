@@ -11,6 +11,7 @@ from usage_analytics.transcript_records import (
     AttachmentKind,
     AttachmentRecord,
     Record,
+    SystemRecord,
     SystemSubtype,
     TokenUsage,
     ToolCall,
@@ -52,7 +53,7 @@ class Turn:
     timestamp: str
     usage: TokenUsage
     added: List[ContextItem]
-    counted: bool  # False for a copy of a request already seen, or one outside the date window
+    counted: bool  # see CountingRule; an uncounted turn still adds content that later turns re-read
     tools: List[ToolCall] = field(default_factory=list)
 
 
@@ -61,6 +62,7 @@ class Session:
     transcript: Transcript
     turns: List[Turn]
     compaction_points: List[int]  # turn indexes where earlier context was replaced by a summary
+    stop_hook_runs: List[SystemRecord] = field(default_factory=list)  # counted ones only
 
     @property
     def is_subagent(self) -> bool:
@@ -100,6 +102,7 @@ class _SessionBuilder:
     def __init__(self, rule: CountingRule, rtk_tool_ids: Set[str]):
         self.turns: List[Turn] = []
         self.compaction_points: List[int] = []
+        self.stop_hook_runs: List[SystemRecord] = []
         self._rule = rule
         self._rtk_tool_ids = rtk_tool_ids
         self._pending: List[ContextItem] = []
@@ -114,6 +117,9 @@ class _SessionBuilder:
             self._attachment(record)
         elif record.subtype == SystemSubtype.COMPACT_BOUNDARY:
             self.compaction_points.append(len(self.turns))
+        elif record.subtype == SystemSubtype.STOP_HOOK_SUMMARY:
+            if self._rule.counts(record.uuid or record.timestamp, record.timestamp):
+                self.stop_hook_runs.append(record)
 
     def _assistant(self, record: AssistantRecord) -> None:
         if record.model == SYNTHETIC_MODEL:
@@ -171,7 +177,12 @@ def build_session(transcript: Transcript, rule: CountingRule) -> Session:
     builder = _SessionBuilder(rule, rtk_tool_ids)
     for record in transcript.records:
         builder.add(record)
-    return Session(transcript=transcript, turns=builder.turns, compaction_points=builder.compaction_points)
+    return Session(
+        transcript=transcript,
+        turns=builder.turns,
+        compaction_points=builder.compaction_points,
+        stop_hook_runs=builder.stop_hook_runs,
+    )
 
 
 def load_sessions(projects_root: str, window: DateWindow = DateWindow()) -> List[Session]:
@@ -186,6 +197,7 @@ def latest_working_session(sessions: Iterable[Session]) -> Optional[Session]:
     """The most recently started main session that did real work, for 'what is loaded today' tables.
 
     One-shot runs are skipped because they start in throwaway directories with unusual config.
+    The date range is ignored on purpose: these tables show current setup, beside files on disk.
     """
     candidates = [
         session for session in sessions if not session.is_subagent and len(session.turns) >= MIN_WORKING_REQUESTS

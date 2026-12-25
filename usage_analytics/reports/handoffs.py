@@ -30,6 +30,7 @@ class HandoffActivity:
 
 
 def handoff_activity(sessions: Sequence[Session]) -> Dict[UsageGroup, HandoffActivity]:
+    """Activity of counted requests, plus what earlier reads still cost them as re-read input."""
     activity: Dict[UsageGroup, HandoffActivity] = defaultdict(HandoffActivity)
     for session in sessions:
         carry = CarryIndex(session)
@@ -39,16 +40,18 @@ def handoff_activity(sessions: Sequence[Session]) -> Dict[UsageGroup, HandoffAct
                 tool = item.tool if item.origin == ItemOrigin.TOOL_RESULT else None
                 if tool is None:
                     continue
-                if tool.name == ToolName.READ and HANDOFF_DIR in tool.file_path:
-                    entry.reads += 1
-                    entry.read_chars += item.chars
-                elif tool.name == ToolName.BASH and HANDOFF_DIR in tool.command:
-                    entry.shell_commands += 1
-                    entry.shell_chars += item.chars
-                else:
+                is_read = tool.name == ToolName.READ and HANDOFF_DIR in tool.file_path
+                is_shell = tool.name == ToolName.BASH and HANDOFF_DIR in tool.command
+                if not is_read and not is_shell:
                     continue
                 entry.reread_tokens += carry.item_tokens(index, item.chars)
-            for tool in turn.tools:
+                if turn.counted and is_read:
+                    entry.reads += 1
+                    entry.read_chars += item.chars
+                elif turn.counted:
+                    entry.shell_commands += 1
+                    entry.shell_chars += item.chars
+            for tool in turn.tools if turn.counted else []:
                 if tool.name in (ToolName.WRITE, ToolName.EDIT) and HANDOFF_DIR in tool.file_path:
                     entry.writes += 1
                     entry.written_chars += tool.payload_chars
@@ -66,7 +69,7 @@ def _activity_table(activity: Dict[UsageGroup, HandoffActivity]) -> str:
         [group.value, entry.reads, entry.read_chars, entry.shell_commands, entry.shell_chars,
          tokens(entry.reread_tokens), entry.writes, entry.written_chars]
         for group, entry in activity.items()
-        if entry.reads or entry.shell_commands or entry.writes
+        if entry.reads or entry.shell_commands or entry.writes or entry.reread_tokens
     ]
     headers = ["group", "reads", "read chars", "shell commands", "shell chars", "input tokens",
                "writes and edits", "written chars"]

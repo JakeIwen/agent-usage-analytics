@@ -25,7 +25,7 @@ _BODY_DIRECTORY = re.compile(re.escape(SKILL_BODY_MARKER) + r": (\S+)")
 
 @dataclass
 class BodyStat:
-    loads: int = 0
+    loads: int = 0  # 0 for a body loaded before the date range that later requests still carry
     largest_chars: int = 0
     reread_tokens: float = 0.0  # body tokens summed over every request that carried them
 
@@ -70,11 +70,13 @@ def skill_bodies(sessions: Sequence[Session]) -> Dict[str, BodyStat]:
     for session in sessions:
         carry = CarryIndex(session)
         for index, turn in enumerate(session.turns):
+            if not carry.item_requests(index):
+                continue
             for item in turn.added:
                 match = _BODY_DIRECTORY.search(item.head) if item.origin == ItemOrigin.INJECTED_TEXT else None
                 if match:
                     stat = bodies[os.path.basename(match.group(1).rstrip("/"))]
-                    stat.loads += 1
+                    stat.loads += turn.counted
                     stat.largest_chars = max(stat.largest_chars, item.chars)
                     stat.reread_tokens += carry.item_tokens(index, item.chars)
     return dict(bodies)
