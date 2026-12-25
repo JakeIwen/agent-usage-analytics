@@ -67,8 +67,10 @@ is given, and shows as "(no date)".
 
 Codex rollouts are read from the active and the archived directory together, so
 archiving a session changes no figure. A rollout found twice, in either or both, is
-counted once: it is a copy if another file of the same session id holds all its usage
-events with the same timestamps and counters. `--codex-sessions DIR` reads `DIR`
+counted once: it is a copy if the usage events of another file of the same session id
+begin with all of its own. Usage events are the same if their timestamps and their input,
+cached input, output and reasoning counts are, both the cumulative ones and the last
+request's; nothing else in the log, such as a limit reading, is compared. `--codex-sessions DIR` reads `DIR`
 instead of both; repeat it to read several.
 
 Codex's cumulative counters sometimes drop inside a session, usually because

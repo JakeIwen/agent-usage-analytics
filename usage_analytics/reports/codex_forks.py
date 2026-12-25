@@ -5,7 +5,7 @@ import glob
 import json
 import os
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from usage_analytics.data_paths import PathLike, root_paths
@@ -78,25 +78,44 @@ def read_rollout_data(path: str) -> CodexRollout:
     return rollout
 
 
+def _usage_identity(rollout: CodexRollout) -> List[Tuple[Any, ...]]:
+    """Per usage event, the time and the counts that get reported: what a copy must share.
+
+    Not limit readings, ordinals or other fields, which can differ between copies.
+    """
+    identity = []
+    for event in rollout.events:
+        info = event.get("info") or {}
+        counts = tuple((info.get(usage) or {}).get(key) or 0
+                       for usage in ("total_token_usage", "last_token_usage") for key in TOKEN_FIELDS)
+        if any(counts):
+            identity.append((event["timestamp"], *counts))
+    return identity
+
+
 def _without_copies(rollouts: Sequence[CodexRollout]) -> List[CodexRollout]:
-    """Drop a rollout if another one of the same session has all its usage events, at the same times.
+    """Drop a rollout if the usage events of another one of the same session begin with all of its own.
 
     One session can own several files, so the id alone does not make a copy. A file without usage
     stays: it counts nothing, but can link a session's history together.
     """
-    def longest_first(rollout: CodexRollout) -> Tuple[int, str]:
-        return -len(rollout.events), json.dumps([rollout.parent_id, rollout.history_id, rollout.history_end,
-                                                 rollout.forked_at])
-
     by_session: Dict[str, List[CodexRollout]] = defaultdict(list)
-    for rollout in sorted(rollouts, key=longest_first):
-        files = by_session[rollout.session_id]
-        is_copy = rollout.session_id and rollout.events and any(
-            file.events[:len(rollout.events)] == rollout.events for file in files)
-        if not is_copy:
-            files.append(rollout)
-    kept = {id(rollout) for files in by_session.values() for rollout in files}
-    return [rollout for rollout in rollouts if id(rollout) in kept]
+    for rollout in rollouts:
+        by_session[rollout.session_id].append(rollout)
+    copies = set()
+    for session_id, files in by_session.items():
+        if not session_id or len(files) == 1:
+            continue
+        # The longest is kept; between equal ones the content decides, never the path.
+        ranked = sorted(((_usage_identity(file), file) for file in files), key=lambda pair: (
+            -len(pair[0]), -len(pair[1].events), json.dumps(asdict(pair[1]), sort_keys=True)))
+        kept: List[List[Tuple[Any, ...]]] = []
+        for identity, file in ranked:
+            if identity and any(longer[:len(identity)] == identity for longer in kept):
+                copies.add(id(file))
+            else:
+                kept.append(identity)
+    return [rollout for rollout in rollouts if id(rollout) not in copies]
 
 
 def read_rollouts(directories: Union[PathLike, Sequence[PathLike]]) -> List[CodexRollout]:

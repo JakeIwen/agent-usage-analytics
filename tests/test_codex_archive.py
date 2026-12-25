@@ -178,3 +178,37 @@ class CodexArchiveTest(CodexRolloutCase):
                 main(["codex", "--codex-sessions", ""])
         self.assertEqual(stopped.exception.code, 2)
         self.assertIn("--codex-sessions", errors.getvalue())
+
+    def test_copy_is_recognised_by_its_times_and_counters_alone(self):
+        def other_reading(event):
+            event["payload"]["rate_limits"]["primary"]["used_percent"] = 99
+
+        def other_ordinal(event):
+            event["ordinal"] = 7
+
+        def other_fields(event):
+            event["payload"]["info"]["total_token_usage"]["cache_write_input_tokens"] = 0
+            event["payload"]["info"]["model_context_window"] = 1
+
+        for change in (other_reading, other_ordinal, other_fields):
+            for whole, short in ((ACTIVE, ARCHIVED), (ARCHIVED, ACTIVE)):
+                with self.subTest(change=change.__name__, whole=whole):
+                    self.clear()
+                    copied = self.parent()[:1]
+                    change(copied[0])
+                    self.write_rollout(self.parent(), name=whole + "a.jsonl", id="s")
+                    self.write_rollout(copied, name=short + "b.jsonl", id="s")
+                    self.assert_usage((), 1, "1.00K", "80.0%", 100)
+
+    def test_same_counters_at_another_time_are_not_a_copy(self):
+        self.write_rollout([token_count(FIRST, 100, 100, 50, 10, 10)], name=ACTIVE + "a.jsonl", id="s")
+        self.write_rollout([token_count(LAST, 100, 100, 50, 10, 10)], name=ARCHIVED + "a.jsonl", id="s")
+        self.assert_usage((), 2, 200, "50.0%", 20)
+
+    def test_equal_copies_with_different_readings_give_one_result_in_any_order(self):
+        reports = set()
+        for readings in ((10, 99), (99, 10)):
+            for directory, reading in zip((ACTIVE, ARCHIVED), readings):
+                self.write_rollout([token_count(FIRST, 100, 100, 50, 10, reading)], name=directory + "a.jsonl", id="s")
+            reports.add(self.in_any_order())
+        self.assertEqual(len(reports), 1)

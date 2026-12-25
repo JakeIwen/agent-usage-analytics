@@ -123,7 +123,9 @@ and follow the same request de-duplication rule.
 - Codex moves a rollout from `~/.codex/sessions/YYYY/MM/DD/` to the flat
   `~/.codex/archived_sessions/`, and forks and resumes cross between them, so always
   read both (`data_paths.CODEX_SESSION_DIRS`) through `read_rollouts`. It drops a
-  rollout whose usage events all open another file of the same session id. Neither the
+  rollout when the usage events of another file of the same session id begin with all of
+  its own, comparing only timestamps and the four `TOKEN_FIELDS` of the cumulative and
+  last-request usage. Neither the
   path nor the id alone decides: one id can own several files that are not copies.
   Rollouts without an id are never taken for copies.
 - A Codex rollout can open with another rollout's cumulative total and no replay.
